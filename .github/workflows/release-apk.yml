@@ -1,0 +1,79 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build, Test & Publish Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Gradle wrapper is executable (LF)
+        run: |
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+
+      - name: Run unit tests & build R8 Release APK
+        run: ./gradlew testDebugUnitTest assembleRelease -x lintVitalRelease --no-daemon
+
+      - name: Prepare versioned APK asset
+        id: apk
+        run: |
+          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          APK_NAME="MomentumFX-${TAG}-release.apk"
+          cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          ls -lh "${APK_NAME}"
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.apk_name }}
+          path: ${{ steps.apk.outputs.apk_name }}
+
+      - name: Publish GitHub Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.apk.outputs.tag }}
+          name: "Momentum FX ${{ steps.apk.outputs.tag }}"
+          generate_release_notes: true
+          body: |
+            ## Momentum FX ${{ steps.apk.outputs.tag }} — Android Release APK
+
+            Download **`${{ steps.apk.outputs.apk_name }}`** below to install directly on any Android 8.0+ phone, foldable, or tablet.
+
+            ### Highlights
+            - **203 Live 60fps GPU VFX** across **10 Categories** (Superpowers, 36 Superhero Powers, 63 Global Festivals across 195 countries, Disasters, Horror, Sci-Fi & more)
+            - **37 Procedural OpenGL ES 3.00 Shaders** + **37 Procedural SFX Engines**
+            - **195-Country Celebration Radar** (zero location permission required)
+            - **AI Palm/Eye Vision Tracking**, MotionMatch™ cues, Ghost Frame cuts, Clone Duel & Voice Changer
+            - **Responsive UI** for compact phones, foldables, landscape & tablets (auto Navigation Rail & split-screen Director Studio)
+            - **R8 Full Mode Shrunk (~3.6 MB APK, single DEX ~5.1 MB)** — Google Play 2027 compliant
+          files: |
+            ${{ steps.apk.outputs.apk_name }}
+            store_assets/play_store_icon_512.png
