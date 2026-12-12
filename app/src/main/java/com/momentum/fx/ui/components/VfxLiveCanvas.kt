@@ -1,0 +1,754 @@
+package com.momentum.fx.ui.components
+
+import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import android.net.Uri
+import android.opengl.GLSurfaceView
+import android.view.Surface
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import com.momentum.fx.domain.CameraHudMode
+import com.momentum.fx.domain.GuideShape
+import com.momentum.fx.domain.TrackingMode
+import com.momentum.fx.engine.ai.SmartVisionTracker
+import com.momentum.fx.engine.ai.VisionTrackingResult
+import com.momentum.fx.engine.gl.LiveVfxRenderer
+import com.momentum.fx.engine.gl.VfxRenderParams
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+/**
+ * Controller exposed to QuickMagicScreen so the Record button can start/stop CameraX VideoCapture.
+ */
+class CameraCaptureHandle {
+    internal var videoCapture: VideoCapture<Recorder>? = null
+    internal var activeRecording: Recording? = null
+    private var contextRef: android.content.Context? = null
+
+    internal fun attach(context: android.content.Context, capture: VideoCapture<Recorder>) {
+        contextRef = context.applicationContext
+        videoCapture = capture
+    }
+
+    fun startRecording(
+        withAudio: Boolean,
+        onStarted: () -> Unit,
+        onFinished: (Uri) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val ctx = contextRef
+        val vc = videoCapture
+        if (ctx == null || vc == null) {
+            onError("Camera not ready — grant Camera permission or import a Gallery video")
+            return
+        }
+        val outDir = File(ctx.filesDir, "recordings").apply { mkdirs() }
+        val file = File(outDir, "capture_${System.currentTimeMillis()}.mp4")
+        val outputOptions = FileOutputOptions.Builder(file).build()
+        val pending = vc.output.prepareRecording(ctx, outputOptions).apply {
+            if (withAudio) {
+                runCatching { withAudioEnabled() }
+            }
+        }
+        activeRecording = pending.start(ContextCompat.getMainExecutor(ctx)) { event ->
+            when (event) {
+                is VideoRecordEvent.Start -> onStarted()
+                is VideoRecordEvent.Finalize -> {
+                    activeRecording = null
+                    if (event.hasError()) {
+                        onError("Recording error (${event.error})")
+                    } else {
+                        onFinished(Uri.fromFile(file))
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopRecording() {
+        activeRecording?.stop()
+        activeRecording = null
+    }
+}
+
+/**
+ * Real-time OpenGL ES 3.0 superpower canvas supporting:
+ * 1) Live CameraX feed + VideoCapture recording (Quick Magic mode)
+ * 2) Live ExoPlayer video playback piped through the GPU shader (Director Studio mode)
+ * 3) Interactive Dark-Cinema Studio simulation when no camera/video is active
+ * 4) Direct pinch-to-scale, drag-to-move, twist-to-rotate touch gestures
+ */
+@Composable
+fun LiveVfxViewport(
+    renderParams: VfxRenderParams,
+    modifier: Modifier = Modifier,
+    enableCamera: Boolean = false,
+    useFrontCamera: Boolean = true,
+    aiTrackingEnabled: Boolean = false,
+    trackingMode: TrackingMode = TrackingMode.AI_HAND_PALM,
+    cameraCaptureHandle: CameraCaptureHandle? = null,
+    playbackVideoUri: String? = null,
+    clipTrimStartMs: Long = 0L,
+    clipTrimEndMs: Long = 0L,
+    playbackSpeed: Float = 1.0f,
+    playbackVolume: Float = 0.85f,
+    manualSeekTargetMs: Long = -1L,
+    manualSeekToken: Int = 0,
+    isPlaying: Boolean = true,
+    onVisionTracked: (VisionTrackingResult) -> Unit = {},
+    onDragAnchor: (Float, Float) -> Unit = { _, _ -> },
+    onScaleRotate: (Float, Float) -> Unit = { _, _ -> }
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var surfaceTexture by remember { mutableStateOf<SurfaceTexture?>(null) }
+    var hasActiveVideoFrame by remember { mutableStateOf(false) }
+    var viewportSize by remember { mutableStateOf(IntSize(1080, 1920)) }
+    var exoPlayerRef by remember { mutableStateOf<ExoPlayer?>(null) }
+    var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
+    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+    val visionExecutor = remember { Executors.newSingleThreadExecutor() }
+    val visionTracker = remember { SmartVisionTracker() }
+
+    val aiEnabledState = androidx.compose.runtime.rememberUpdatedState(aiTrackingEnabled)
+    val trackingModeState = androidx.compose.runtime.rememberUpdatedState(trackingMode)
+    val onVisionTrackedState = androidx.compose.runtime.rememberUpdatedState(onVisionTracked)
+
+    val renderer = remember {
+        LiveVfxRenderer { st ->
+            surfaceTexture = st
+        }
+    }
+
+    LaunchedEffect(aiTrackingEnabled) {
+        if (!aiTrackingEnabled) {
+            renderer.clearPersonMask()
+        }
+    }
+
+    // Push updated render params lock-free to the OpenGL thread
+    LaunchedEffect(renderParams, hasActiveVideoFrame, enableCamera, useFrontCamera) {
+        renderer.updateParams(
+            renderParams.copy(
+                hasExternalVideo = hasActiveVideoFrame,
+                mirrorHorizontal = enableCamera && useFrontCamera
+            )
+        )
+    }
+
+    // Bind CameraX Preview + ImageAnalysis (AI Vision) + VideoCapture into OpenGL SurfaceTexture
+    DisposableEffect(enableCamera, useFrontCamera, surfaceTexture) {
+        var providerRef: ProcessCameraProvider? = null
+        var previewSurface: Surface? = null
+
+        if (enableCamera && surfaceTexture != null) {
+            visionTracker.reset()
+            val st = surfaceTexture!!
+            val future = ProcessCameraProvider.getInstance(context)
+            future.addListener({
+                runCatching {
+                    val provider = future.get()
+                    providerRef = provider
+                    provider.unbindAll()
+
+                    val preview = Preview.Builder().build()
+                    preview.setSurfaceProvider(cameraExecutor) { request ->
+                        val res = request.resolution
+                        st.setDefaultBufferSize(res.width, res.height)
+                        val s = Surface(st)
+                        previewSurface = s
+                        request.provideSurface(s, cameraExecutor) {
+                            s.release()
+                        }
+                        hasActiveVideoFrame = true
+                    }
+
+                    val imageAnalysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                    imageAnalysis.setAnalyzer(visionExecutor) { imageProxy ->
+                        try {
+                            if (aiEnabledState.value) {
+                                val result = visionTracker.analyzeImageProxy(
+                                    image = imageProxy,
+                                    mode = trackingModeState.value,
+                                    mirrorHorizontal = useFrontCamera
+                                )
+                                renderer.updatePersonMask(
+                                    width = result.maskWidth,
+                                    height = result.maskHeight,
+                                    bytes = result.personMaskBytes
+                                )
+                                onVisionTrackedState.value(result)
+                            }
+                        } catch (_: Throwable) {
+                            // Keep camera stream silky smooth even on unusual device formats
+                        } finally {
+                            imageProxy.close()
+                        }
+                    }
+
+                    val recorder = Recorder.Builder()
+                        .setQualitySelector(
+                            QualitySelector.from(
+                                Quality.FHD,
+                                FallbackStrategy.higherQualityOrLowerThan(Quality.HD)
+                            )
+                        )
+                        .build()
+                    val videoCapture = VideoCapture.withOutput(recorder)
+                    cameraCaptureHandle?.attach(context, videoCapture)
+
+                    val selector = if (useFrontCamera) {
+                        CameraSelector.DEFAULT_FRONT_CAMERA
+                    } else {
+                        CameraSelector.DEFAULT_BACK_CAMERA
+                    }
+
+                    provider.bindToLifecycle(lifecycleOwner, selector, preview, imageAnalysis, videoCapture)
+                }.onFailure {
+                    hasActiveVideoFrame = false
+                }
+            }, ContextCompat.getMainExecutor(context))
+        }
+
+        onDispose {
+            runCatching { providerRef?.unbindAll() }
+            runCatching { previewSurface?.release() }
+        }
+    }
+
+    // Bind ExoPlayer in Director Studio when user imported/recorded a video clip
+    DisposableEffect(playbackVideoUri, clipTrimStartMs, clipTrimEndMs, surfaceTexture, enableCamera) {
+        var player: ExoPlayer? = null
+        var videoSurface: Surface? = null
+
+        if (!enableCamera && !playbackVideoUri.isNullOrBlank() && surfaceTexture != null) {
+            runCatching {
+                val st = surfaceTexture!!
+                val mediaBuilder = MediaItem.Builder().setUri(Uri.parse(playbackVideoUri))
+                if (clipTrimEndMs > clipTrimStartMs + 200L) {
+                    mediaBuilder.setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(clipTrimStartMs.coerceAtLeast(0L))
+                            .setEndPositionMs(clipTrimEndMs)
+                            .build()
+                    )
+                }
+                val exo = ExoPlayer.Builder(context).build().apply {
+                    setMediaItem(mediaBuilder.build())
+                    repeatMode = Player.REPEAT_MODE_ALL
+                    val s = Surface(st)
+                    videoSurface = s
+                    setVideoSurface(s)
+                    volume = playbackVolume.coerceIn(0f, 1f)
+                    setPlaybackSpeed(playbackSpeed.coerceIn(0.35f, 2.0f))
+                    prepare()
+                    playWhenReady = isPlaying
+                }
+                player = exo
+                exoPlayerRef = exo
+                hasActiveVideoFrame = true
+            }.onFailure {
+                exoPlayerRef = null
+                hasActiveVideoFrame = false
+            }
+        } else if (!enableCamera && playbackVideoUri.isNullOrBlank()) {
+            exoPlayerRef = null
+            hasActiveVideoFrame = false
+        }
+
+        onDispose {
+            exoPlayerRef = null
+            runCatching {
+                player?.clearVideoSurface()
+                player?.release()
+                videoSurface?.release()
+            }
+        }
+    }
+
+    // Keep ExoPlayer live-synced with Director Studio transport controls (Play/Pause, Speed, Audio, Scrub)
+    LaunchedEffect(exoPlayerRef, isPlaying) {
+        exoPlayerRef?.playWhenReady = isPlaying
+    }
+
+    LaunchedEffect(exoPlayerRef, playbackSpeed) {
+        runCatching { exoPlayerRef?.setPlaybackSpeed(playbackSpeed.coerceIn(0.35f, 2.0f)) }
+    }
+
+    LaunchedEffect(exoPlayerRef, playbackVolume) {
+        exoPlayerRef?.volume = playbackVolume.coerceIn(0f, 1f)
+    }
+
+    LaunchedEffect(exoPlayerRef, manualSeekToken) {
+        if (manualSeekToken > 0 && manualSeekTargetMs >= 0L) {
+            val localSeek = (manualSeekTargetMs - clipTrimStartMs).coerceAtLeast(0L)
+            runCatching { exoPlayerRef?.seekTo(localSeek) }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val glView = glSurfaceViewRef
+            if (glView != null) {
+                glView.queueEvent { renderer.releaseGlResources() }
+            }
+            renderer.releaseSurfaceTexture()
+            cameraExecutor.shutdown()
+            visionExecutor.shutdown()
+        }
+    }
+
+    // Play Memory & Thermal Compliance: pause GL render thread cleanly when Activity is backgrounded
+    DisposableEffect(lifecycleOwner, glSurfaceViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    exoPlayerRef?.playWhenReady = false
+                    glSurfaceViewRef?.onPause()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    glSurfaceViewRef?.onResume()
+                    exoPlayerRef?.playWhenReady = isPlaying
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .onSizeChanged { viewportSize = it }
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, zoom, rotation ->
+                    val w = viewportSize.width.coerceAtLeast(1).toFloat()
+                    val h = viewportSize.height.coerceAtLeast(1).toFloat()
+                    if (pan != Offset.Zero) {
+                        onDragAnchor(pan.x / w, pan.y / h)
+                    }
+                    if (zoom != 1f || rotation != 0f) {
+                        onScaleRotate(zoom, rotation)
+                    }
+                }
+            }
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                GLSurfaceView(ctx).apply {
+                    setEGLContextClientVersion(3)
+                    setRenderer(renderer)
+                    renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                    glSurfaceViewRef = this
+                }
+            }
+        )
+    }
+}
+
+/**
+ * Animated beginner-friendly on-screen posture/motion shooting guide (parity with competitor + upgraded visuals).
+ */
+@Composable
+fun ShootingGuideOverlay(
+    guideShape: GuideShape,
+    instruction: String,
+    accentColor: Color,
+    anchorX: Float,
+    anchorY: Float,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "guide")
+    val pulse by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width * anchorX
+            val cy = size.height * anchorY
+            val dash = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
+            val stroke = Stroke(width = 3.5f, pathEffect = dash, cap = StrokeCap.Round)
+            val guideCol = accentColor.copy(alpha = 0.72f)
+
+            when (guideShape) {
+                GuideShape.PALM_RING -> {
+                    val r = size.minDimension * 0.16f * pulse
+                    drawCircle(guideCol, radius = r, center = Offset(cx, cy), style = stroke)
+                    drawCircle(Color.White.copy(alpha = 0.5f), radius = 6f, center = Offset(cx, cy))
+                }
+                GuideShape.TWO_HAND_ARC -> {
+                    val offset = size.minDimension * 0.18f * pulse
+                    val r = size.minDimension * 0.09f
+                    drawCircle(guideCol, radius = r, center = Offset(cx - offset, cy), style = stroke)
+                    drawCircle(guideCol, radius = r, center = Offset(cx + offset, cy), style = stroke)
+                    drawLine(
+                        color = accentColor.copy(alpha = 0.5f),
+                        start = Offset(cx - offset + r, cy),
+                        end = Offset(cx + offset - r, cy),
+                        strokeWidth = 3f,
+                        pathEffect = dash
+                    )
+                }
+                GuideShape.SABER_SWING -> {
+                    val hilt = Offset(cx, cy + size.minDimension * 0.08f)
+                    val tip = Offset(cx - size.minDimension * 0.16f, cy - size.minDimension * 0.34f)
+                    drawLine(guideCol, hilt, tip, strokeWidth = 4f, pathEffect = dash)
+                    drawCircle(guideCol, radius = 26f * pulse, center = hilt, style = stroke)
+                }
+                GuideShape.EYE_RETICLE -> {
+                    val sep = size.minDimension * 0.09f
+                    drawCircle(guideCol, radius = 24f * pulse, center = Offset(cx - sep, cy), style = stroke)
+                    drawCircle(guideCol, radius = 24f * pulse, center = Offset(cx + sep, cy), style = stroke)
+                }
+                GuideShape.FULL_BODY_PORTAL -> {
+                    val w = size.minDimension * 0.56f * pulse
+                    val h = size.minDimension * 0.76f * pulse
+                    drawOval(
+                        color = guideCol,
+                        topLeft = Offset(cx - w / 2f, cy - h / 2f),
+                        size = androidx.compose.ui.geometry.Size(w, h),
+                        style = stroke
+                    )
+                }
+                GuideShape.GROUND_DECAL -> {
+                    // Perspective ground target decal (FxGuru-style virtual ground marker!)
+                    val rw = size.minDimension * 0.42f * pulse
+                    val rh = size.minDimension * 0.16f * pulse
+                    drawOval(
+                        color = guideCol,
+                        topLeft = Offset(cx - rw / 2f, cy - rh / 2f),
+                        size = androidx.compose.ui.geometry.Size(rw, rh),
+                        style = stroke
+                    )
+                    drawLine(guideCol, Offset(cx - rw * 0.35f, cy), Offset(cx + rw * 0.35f, cy), strokeWidth = 3f)
+                    drawLine(guideCol, Offset(cx, cy - rh * 0.45f), Offset(cx, cy + rh * 0.45f), strokeWidth = 3f)
+                }
+                GuideShape.SKY_IMPACT -> {
+                    // Diagonal incoming trajectory arrow + ground impact target
+                    val startSky = Offset(cx - size.minDimension * 0.32f, cy - size.minDimension * 0.42f)
+                    val target = Offset(cx, cy)
+                    drawLine(guideCol, startSky, target, strokeWidth = 4f, pathEffect = dash)
+                    drawCircle(guideCol, radius = size.minDimension * 0.14f * pulse, center = target, style = stroke)
+                    drawCircle(Color.White.copy(alpha = 0.7f), radius = 6f, center = target)
+                }
+                GuideShape.HORROR_CORRIDOR -> {
+                    // Spooky doorway / corridor framing brackets
+                    val wBox = size.minDimension * 0.50f
+                    val hBox = size.minDimension * 0.72f
+                    drawRoundRect(
+                        color = guideCol.copy(alpha = 0.65f),
+                        topLeft = Offset(cx - wBox / 2f, cy - hBox / 2f),
+                        size = androidx.compose.ui.geometry.Size(wBox, hBox),
+                        style = stroke
+                    )
+                }
+                GuideShape.OPEN_FRAME -> {
+                    val pad = 36f
+                    drawRoundRect(
+                        color = guideCol.copy(alpha = 0.45f),
+                        topLeft = Offset(pad, pad * 2.2f),
+                        size = androidx.compose.ui.geometry.Size(size.width - pad * 2, size.height - pad * 5.2f),
+                        style = stroke
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 74.dp, start = 20.dp, end = 20.dp)
+                .background(Color(0xAA0B101D), RoundedCornerShape(999.dp))
+                .padding(horizontal = 14.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = instruction,
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+/**
+ * Onion-Skin "Ghost Frame" Overlay for seamless Teleport / Vanish / Duel-Yourself Clone multi-take cuts!
+ */
+@Composable
+fun GhostFrameOnionSkinOverlay(
+    ghostBitmap: Bitmap?,
+    cloneDuelSplit: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (ghostBitmap == null || ghostBitmap.isRecycled) return
+    val img = remember(ghostBitmap) { ghostBitmap.asImageBitmap() }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Image(
+            bitmap = img,
+            contentDescription = "Onion-Skin Ghost Reference Frame",
+            contentScale = ContentScale.Crop,
+            modifier = if (cloneDuelSplit) {
+                Modifier
+                    .fillMaxWidth(0.5f)
+                    .fillMaxHeight()
+                    .align(Alignment.CenterStart)
+                    .clipToBounds()
+                    .alpha(0.45f)
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .alpha(0.36f)
+            }
+        )
+    }
+}
+
+/**
+ * Live Broadcast / Prank HUD Overlay matching baked Media3 export overlays:
+ *  - BREAKING_NEWS: Live TV bug + custom editable headline & location ticker
+ *  - CCTV_SECURITY: Blinking REC + CAM-04 Night Vision timestamp & corner brackets
+ *  - DRONE_THERMAL: FLIR military telemetry bar
+ */
+@Composable
+fun CameraHudLiveOverlay(
+    hudMode: CameraHudMode,
+    headline: String,
+    location: String,
+    cloneDuelMode: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    if (hudMode == CameraHudMode.NONE && !cloneDuelMode) return
+    val timestamp = remember { SimpleDateFormat("yyyy-MM-dd  HH:mm:ss", Locale.US).format(Date()) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        if (cloneDuelMode) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawLine(
+                    color = Color(0xCC38E8FF),
+                    start = Offset(size.width * 0.5f, 0f),
+                    end = Offset(size.width * 0.5f, size.height),
+                    strokeWidth = 3f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xBB0A1428),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 48.dp)
+            ) {
+                Text(
+                    text = "CLONE DUEL • Take 1 Left  |  Take 2 Right",
+                    color = Color(0xFF38E8FF),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        when (hudMode) {
+            CameraHudMode.BREAKING_NEWS -> {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 56.dp, start = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(color = Color(0xFFDC1824), shape = RoundedCornerShape(6.dp)) {
+                        Text(
+                            "● FX LIVE",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                    Surface(color = Color(0xCC0A0E18), shape = RoundedCornerShape(6.dp)) {
+                        Text(
+                            location.take(24),
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 14.dp)
+                        .background(Color(0xDD0A0E18), RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(color = Color(0xFFDC1824), shape = RoundedCornerShape(4.dp)) {
+                        Text(
+                            "FX NEWS • MOVIE PROP",
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = headline,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 2
+                    )
+                }
+            }
+
+            CameraHudMode.CCTV_SECURITY -> {
+                Text(
+                    text = "● REC  CAM-04  NIGHT VISION",
+                    color = Color(0xFF78FFA8),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 56.dp, start = 14.dp)
+                )
+                Text(
+                    text = timestamp,
+                    color = Color(0xFF78FFA8),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(bottom = 14.dp, start = 14.dp)
+                )
+            }
+
+            CameraHudMode.DRONE_THERMAL -> {
+                Text(
+                    text = "FLIR-FX  •  SCI-FI SCANNER  •  THERMAL",
+                    color = Color(0xFFFFF0B4),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 56.dp, start = 14.dp)
+                )
+                Text(
+                    text = "ALT 420M   HDG 214°   FX PROP MODE",
+                    color = Color(0xFFFFF0B4),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(bottom = 14.dp, start = 14.dp)
+                )
+            }
+
+            CameraHudMode.ANIME_IMPACT -> {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xAA000000),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 56.dp, end = 12.dp)
+                ) {
+                    Text(
+                        text = "⚡ IMPACT FRAME",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            CameraHudMode.NONE -> Unit
+        }
+    }
+}
