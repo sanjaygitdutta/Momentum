@@ -2,14 +2,22 @@ package com.momentum.fx.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.CaptureRequest
 import android.net.Uri
 import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.Looper
+import android.util.Range
+import android.util.Size
 import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
-import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -150,6 +158,7 @@ class CameraCaptureHandle {
  * 3) Interactive Dark-Cinema Studio simulation when no camera/video is active
  * 4) Direct pinch-to-scale, drag-to-move, twist-to-rotate touch gestures
  */
+@OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun LiveVfxViewport(
     renderParams: VfxRenderParams,
@@ -158,6 +167,7 @@ fun LiveVfxViewport(
     useFrontCamera: Boolean = true,
     aiTrackingEnabled: Boolean = false,
     trackingMode: TrackingMode = TrackingMode.AI_HAND_PALM,
+    needPersonMask: Boolean = false,
     cameraCaptureHandle: CameraCaptureHandle? = null,
     playbackVideoUri: String? = null,
     clipTrimStartMs: Long = 0L,
@@ -181,16 +191,19 @@ fun LiveVfxViewport(
     var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val visionExecutor = remember { Executors.newSingleThreadExecutor() }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val visionTracker = remember(context) { SmartVisionTracker(context.applicationContext) }
 
     val aiEnabledState = androidx.compose.runtime.rememberUpdatedState(aiTrackingEnabled)
     val trackingModeState = androidx.compose.runtime.rememberUpdatedState(trackingMode)
+    val needPersonMaskState = androidx.compose.runtime.rememberUpdatedState(needPersonMask)
     val onVisionTrackedState = androidx.compose.runtime.rememberUpdatedState(onVisionTracked)
     val viewportSizeState = androidx.compose.runtime.rememberUpdatedState(viewportSize)
 
     val renderer = remember {
         LiveVfxRenderer { st ->
-            surfaceTexture = st
+            // Always deliver SurfaceTexture to Compose state on the Main UI thread (prevents black-screen race!)
+            mainHandler.post { surfaceTexture = st }
         }
     }
 
@@ -226,7 +239,7 @@ fun LiveVfxViewport(
         )
     }
 
-    // Bind CameraX Preview + ImageAnalysis (MediaPipe 21-Keypoint Hands + ML Kit Matte) + VideoCapture into OpenGL SurfaceTexture
+    // Bind CameraX Preview + Lightweight 320x240 ImageAnalysis + VideoCapture with 3-tier hardware fallback
     DisposableEffect(enableCamera, useFrontCamera, surfaceTexture) {
         var providerRef: ProcessCameraProvider? = null
 
@@ -242,17 +255,16 @@ fun LiveVfxViewport(
                     providerRef = provider
                     provider.unbindAll()
 
-                    val aspect16x9 = ResolutionSelector.Builder()
-                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-                        .build()
-
-                    val preview = Preview.Builder()
-                        .setResolutionSelector(aspect16x9)
-                        .build()
+                    // Request smooth 24-30 FPS auto-exposure so indoor moving objects stay crisp (not slow/blurry!)
+                    val previewBuilder = Preview.Builder()
+                    runCatching {
+                        Camera2Interop.Extender(previewBuilder)
+                            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(24, 30))
+                    }
+                    val preview = previewBuilder.build()
                     preview.setSurfaceProvider(cameraExecutor) { request ->
                         val res = request.resolution
                         st.setDefaultBufferSize(res.width, res.height)
-                        // Report portrait-oriented camera aspect to GL renderer for zero-stretch center-crop alignment
                         val isPortraitView = viewportSizeState.value.height >= viewportSizeState.value.width
                         val camRotW = if (isPortraitView) minOf(res.width, res.height) else maxOf(res.width, res.height)
                         val camRotH = if (isPortraitView) maxOf(res.width, res.height) else minOf(res.width, res.height)
@@ -262,29 +274,42 @@ fun LiveVfxViewport(
                         request.provideSurface(s, cameraExecutor) {
                             s.release()
                         }
-                        hasActiveVideoFrame = true
+                        mainHandler.post { hasActiveVideoFrame = true }
                     }
 
+                    // Compact 320x240 ImageAnalysis: fits every LIMITED/LEGACY Camera2 stream table & feeds MediaPipe at 30+ FPS!
+                    val fastAnalysisSelector = ResolutionSelector.Builder()
+                        .setResolutionStrategy(
+                            ResolutionStrategy(
+                                Size(320, 240),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                            )
+                        )
+                        .build()
                     val imageAnalysis = ImageAnalysis.Builder()
-                        .setResolutionSelector(aspect16x9)
+                        .setResolutionSelector(fastAnalysisSelector)
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                     imageAnalysis.setAnalyzer(visionExecutor) { imageProxy ->
                         try {
                             if (aiEnabledState.value) {
                                 val vp = viewportSizeState.value
+                                val wantMask = needPersonMaskState.value
                                 val result = visionTracker.analyzeImageProxy(
                                     image = imageProxy,
                                     mode = trackingModeState.value,
                                     mirrorHorizontal = useFrontCamera,
                                     viewportWidth = vp.width,
-                                    viewportHeight = vp.height
+                                    viewportHeight = vp.height,
+                                    needPersonMask = wantMask
                                 )
-                                renderer.updatePersonMask(
-                                    width = result.maskWidth,
-                                    height = result.maskHeight,
-                                    bytes = result.personMaskBytes
-                                )
+                                if (wantMask && result.isNeuralMask) {
+                                    renderer.updatePersonMask(
+                                        width = result.maskWidth,
+                                        height = result.maskHeight,
+                                        bytes = result.personMaskBytes
+                                    )
+                                }
                                 renderer.updateHandPhysics(
                                     velocityX = result.velocityX,
                                     velocityY = result.velocityY,
@@ -302,29 +327,49 @@ fun LiveVfxViewport(
                     val recorder = Recorder.Builder()
                         .setQualitySelector(
                             QualitySelector.from(
-                                Quality.FHD,
-                                FallbackStrategy.higherQualityOrLowerThan(Quality.HD)
+                                Quality.HD,
+                                FallbackStrategy.higherQualityOrLowerThan(Quality.SD)
                             )
                         )
                         .build()
                     val videoCapture = VideoCapture.withOutput(recorder)
-                    cameraCaptureHandle?.attach(context, videoCapture)
 
-                    val selector = if (useFrontCamera) {
+                    val preferredSelector = if (useFrontCamera) {
                         CameraSelector.DEFAULT_FRONT_CAMERA
                     } else {
                         CameraSelector.DEFAULT_BACK_CAMERA
                     }
+                    val selector = when {
+                        provider.hasCamera(preferredSelector) -> preferredSelector
+                        provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                        else -> CameraSelector.DEFAULT_FRONT_CAMERA
+                    }
 
-                    provider.bindToLifecycle(lifecycleOwner, selector, preview, imageAnalysis, videoCapture)
+                    // 3-tier guaranteed binding cascade for all Camera2 hardware levels (FULL / LIMITED / LEGACY)
+                    val boundFull = runCatching {
+                        provider.bindToLifecycle(lifecycleOwner, selector, preview, imageAnalysis, videoCapture)
+                    }.isSuccess
+                    if (boundFull) {
+                        cameraCaptureHandle?.attach(context, videoCapture)
+                    } else {
+                        provider.unbindAll()
+                        val boundRecord = runCatching {
+                            provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                        }.isSuccess
+                        if (boundRecord) {
+                            cameraCaptureHandle?.attach(context, videoCapture)
+                        } else {
+                            provider.unbindAll()
+                            provider.bindToLifecycle(lifecycleOwner, selector, preview)
+                        }
+                    }
                 }.onFailure {
-                    hasActiveVideoFrame = false
+                    mainHandler.post { hasActiveVideoFrame = false }
                 }
             }, ContextCompat.getMainExecutor(context))
         }
 
         onDispose {
-            // Unbind lets CameraX cleanly fire provideSurface's release callback on the camera thread (fixes Front<->Back flip!)
             runCatching { providerRef?.unbindAll() }
         }
     }

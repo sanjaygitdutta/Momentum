@@ -26,7 +26,7 @@
 # Keep Jetpack Media3 & CameraX reflective factories safely
 -keep class androidx.media3.effect.** { *; }
 -keep class androidx.media3.transformer.** { *; }
--keep class androidx.camera.camera2.** { *; }
+-keep class androidx.camera.** { *; }
 
 # Keep Google ML Kit & MediaPipe bundled native vision wrappers safely under R8 Full Mode
 -keep class com.google.mlkit.** { *; }

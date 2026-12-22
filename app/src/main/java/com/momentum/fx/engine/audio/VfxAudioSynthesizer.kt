@@ -189,31 +189,27 @@ class VfxAudioSynthesizer {
 
                 val raw = when (effectType) {
                     VfxEffectType.PALM_FIREBALL -> {
-                        // Layered Hollywood Fire Foley:
-                        // 1) Punchy gas-torch "FOOM" ignition pressure thump + rushing air burst
-                        val foomEnv = exp(-t * 5.8f)
-                        val foomBass = sin(2.0 * PI * (46.0 + 72.0 * exp(-t * 7.5)) * t).toFloat() * foomEnv * 0.78f
-                        val foomAir = (lp - lp2) * foomEnv * 2.1f
+                        // Clean Warm Cinema Fire Foley (zero harsh white-noise "hush hush" static!)
+                        // 1) Deep warm torch ignition sub-thump (0..0.35s)
+                        val foomEnv = exp(-t * 5.2f)
+                        val foomBass = sin(2.0 * PI * (48.0 + 62.0 * exp(-t * 6.5)) * t).toFloat() * foomEnv * 0.72f
+                        val foomWarm = lpSub * foomEnv * 2.2f
 
-                        // 2) Organic turbulent fluttering flame column rumble (multi-frequency draft flutter)
-                        val flutter = 0.68f +
-                            0.18f * sin(2.0 * PI * 3.8 * t).toFloat() +
-                            0.11f * sin(2.0 * PI * 7.3 * t + 1.1).toFloat() +
-                            0.07f * sin(2.0 * PI * 12.6 * t + 2.4).toFloat()
-                        val flameBody = (lpSub * 2.6f + (lp2 - lpSub) * 1.9f) * flutter
+                        // 2) Smooth deep low-frequency flame body warmth (heavily low-passed, zero hiss)
+                        val flutter = 0.65f +
+                            0.18f * sin(2.0 * PI * 3.4 * t).toFloat() +
+                            0.12f * sin(2.0 * PI * 6.7 * t + 1.1).toFloat()
+                        val flameBody = (lpSub * 2.4f + lp2 * 0.65f) * flutter
 
-                        // 3) Subtle convective high-frequency flame lick / oxygen rush
-                        val oxygenLick = (white - lp) * (0.14f + 0.08f * sin(2.0 * PI * 9.5 * t).toFloat())
-
-                        // 4) Realistic decaying micro ember-crackle snaps (~2.5ms natural pop envelope)
-                        if (rng.nextFloat() > 0.9968f) {
-                            crackleDecay = 0.55f + rng.nextFloat() * 0.45f
+                        // 3) Subtle crisp campfire ember crackle pops (soft decaying snap)
+                        if (rng.nextFloat() > 0.9978f) {
+                            crackleDecay = 0.42f + rng.nextFloat() * 0.35f
                             crackleSign = if (rng.nextBoolean()) 1f else -1f
                         }
-                        val snap = crackleDecay * crackleSign * (0.45f + 0.55f * white)
-                        crackleDecay *= 0.945f
+                        val snap = crackleDecay * crackleSign * (0.5f + 0.5f * lp)
+                        crackleDecay *= 0.935f
 
-                        (foomBass + foomAir + flameBody + oxygenLick + snap * 0.62f) * 0.76f
+                        (foomBass + foomWarm + flameBody + snap * 0.48f) * 0.70f
                     }
                     VfxEffectType.ARCANE_PORTAL -> {
                         val roar = lp2 * 2.2f

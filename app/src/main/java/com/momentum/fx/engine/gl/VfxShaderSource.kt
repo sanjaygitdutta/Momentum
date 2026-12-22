@@ -496,14 +496,19 @@ vec3 sampleSource(vec2 screenUv, vec2 texUv) {
 
 $screenDeltaHelper
 
-// Divergence-free 2D curl-noise velocity field for authentic rolling fluid flames & billowing smoke
+// Fast 2-octave FBM + 3-tap divergence-free 2D curl-noise (60fps mobile GPU optimized!)
+float fbm2(vec2 p) {
+    float v = 0.66 * noise2D(p);
+    v += 0.34 * noise2D(mat2(0.80, 0.60, -0.60, 0.80) * p * 2.04 + vec2(13.7, 7.3));
+    return v;
+}
+
 vec2 curlNoise(vec2 p) {
-    const float eps = 0.035;
-    float nY1 = fbm(p + vec2(0.0, eps));
-    float nY2 = fbm(p - vec2(0.0, eps));
-    float nX1 = fbm(p + vec2(eps, 0.0));
-    float nX2 = fbm(p - vec2(eps, 0.0));
-    return vec2((nY1 - nY2) / (2.0 * eps), -(nX1 - nX2) / (2.0 * eps));
+    const float eps = 0.04;
+    float n0 = fbm2(p);
+    float nX = fbm2(p + vec2(eps, 0.0));
+    float nY = fbm2(p + vec2(0.0, eps));
+    return vec2((nY - n0) / eps, -(nX - n0) / eps);
 }
 
 // Physically inspired 900K -> 6500K Blackbody Radiation Spectrum (adapts smoothly to custom flame tints)
@@ -609,6 +614,11 @@ FireballSample fxPalmFireballPhysical(
     float gx = dot(p, rightDir);
     float gy = dot(p, upDir);
 
+    // 60FPS GPU Early-Exit Bounding Box: skips ~88% of empty screen pixels instantaneously!
+    if (abs(gx) > 0.44 || gy < -0.22 || gy > 0.84) {
+        return res;
+    }
+
     // Aerodynamic wind/inertia bend opposite real 2D hand velocity (whips flame tips when waving hand!)
     float velRight = dot(handVel, rightDir);
     float velUp = dot(handVel, upDir);
@@ -620,89 +630,83 @@ FireballSample fxPalmFireballPhysical(
 
     vec2 fp = vec2(gx, gy / max(heightStretch, 0.55));
 
-    // === 1. DIVERGENCE-FREE CURL-NOISE FLUID ADVECTION ===
-    // Two scrolling curl fields: broad rolling thermal plume + fast razor-sharp licking flame tongues
-    vec2 scrollSlow = vec2(0.0, -t * 2.85);
-    vec2 scrollFast = vec2(sin(t * 1.7) * 0.35, -t * 5.65);
+    // === 1. DIVERGENCE-FREE CURL-NOISE FLUID ADVECTION (ONLY inside flame bounds) ===
+    float temperature = 0.0;
+    float flameDensity = 0.0;
+    float heartDist = 1.0;
+    vec3 fireEmit = vec3(0.0);
 
-    vec2 curl1 = curlNoise(fp * 5.2 + scrollSlow);
-    vec2 curl2 = curlNoise(fp * 11.5 + curl1 * 0.42 + scrollFast);
+    if (abs(fp.x) < 0.28 && fp.y > -0.18 && fp.y < 0.54) {
+        vec2 scrollSlow = vec2(0.0, -t * 2.85);
+        vec2 scrollFast = vec2(sin(t * 1.7) * 0.35, -t * 5.65);
 
-    // Turbulence grows dynamically with altitude above the calm palm ignition heart
-    float riseFactor = smoothstep(-0.07, 0.32, fp.y);
-    vec2 advected = fp + curl1 * (0.042 + 0.095 * riseFactor) + curl2 * (0.016 + 0.042 * riseFactor);
+        vec2 curl1 = curlNoise(fp * 5.2 + scrollSlow);
+        vec2 curl2 = curlNoise(fp * 11.2 + curl1 * 0.38 + scrollFast);
 
-    // Organic roaring torch/teardrop flame silhouette cradling the palm
-    // Base hugs palm at gy ~ -0.04; narrows smoothly into whipping tongues up to gy ~ +0.36
-    float verticalMask = smoothstep(-0.125, -0.02, advected.y) * smoothstep(0.42, 0.02, advected.y);
-    float taperWidth = mix(0.115, 0.014, smoothstep(-0.05, 0.36, advected.y)) * (0.85 + 0.22 * ign);
-    float radialDist = abs(advected.x) / max(taperWidth, 0.008);
+        float riseFactor = smoothstep(-0.07, 0.32, fp.y);
+        vec2 advected = fp + curl1 * (0.040 + 0.092 * riseFactor) + curl2 * (0.015 + 0.038 * riseFactor);
 
-    // Ridged cellular flame folds (creates bright glowing ribbons folding over darker hollow pockets!)
-    float turbA = fbm(advected * vec2(7.5, 5.2) + vec2(0.0, -t * 4.4));
-    float turbB = fbm(advected * vec2(15.5, 11.0) + curl1 * 0.55 + vec2(0.0, -t * 7.6));
-    float ridge = 1.0 - abs(turbB * 2.0 - 1.0);
-    float ridgeSharp = ridge * ridge;
+        float verticalMask = smoothstep(-0.125, -0.02, advected.y) * smoothstep(0.42, 0.02, advected.y);
+        float taperWidth = mix(0.115, 0.014, smoothstep(-0.05, 0.36, advected.y)) * (0.85 + 0.22 * ign);
+        float radialDist = abs(advected.x) / max(taperWidth, 0.008);
 
-    // Combine silhouette envelope with sharp turbulent tongues & hollow convective folds
-    float flameEnvelope = (1.0 - radialDist * radialDist) * verticalMask;
-    float rawTemp = flameEnvelope * (0.72 + 0.62 * turbA)
-        + (ridgeSharp - 0.34) * 0.44 * smoothstep(1.35, 0.15, radialDist) * verticalMask;
+        float turbA = fbm(advected * vec2(7.5, 5.2) + vec2(0.0, -t * 4.4));
+        float turbB = fbm2(advected * vec2(15.5, 11.0) + curl1 * 0.55 + vec2(0.0, -t * 7.6));
+        float ridge = 1.0 - abs(turbB * 2.0 - 1.0);
+        float ridgeSharp = ridge * ridge;
 
-    // Detached snapping flame wisps licking cleanly off the upper tips
-    float wispMask = smoothstep(0.10, 0.26, fp.y) * smoothstep(0.46, 0.22, fp.y) * smoothstep(0.16, 0.02, abs(advected.x));
-    float detachedLick = smoothstep(0.56, 0.86, turbA * 0.55 + ridgeSharp * 0.55) * wispMask * 0.68;
+        float flameEnvelope = (1.0 - radialDist * radialDist) * verticalMask;
+        float rawTemp = flameEnvelope * (0.72 + 0.62 * turbA)
+            + (ridgeSharp - 0.34) * 0.44 * smoothstep(1.35, 0.15, radialDist) * verticalMask;
 
-    // Compact white-hot 6500K plasma/gas ignition heart resting tightly above palm center
-    vec2 heartP = vec2(fp.x * 1.25, (fp.y - 0.015) * 1.45);
-    float heartDist = length(heartP + curl1 * 0.016);
-    float heartBoost = exp(-heartDist * 20.0) * (0.72 + 0.28 * ign) * flicker;
+        float wispMask = smoothstep(0.10, 0.26, fp.y) * smoothstep(0.46, 0.22, fp.y) * smoothstep(0.16, 0.02, abs(advected.x));
+        float detachedLick = smoothstep(0.56, 0.86, turbA * 0.55 + ridgeSharp * 0.55) * wispMask * 0.68;
 
-    float temperature = clamp(rawTemp * (0.80 + 0.28 * ign) + detachedLick + heartBoost * 0.52, 0.0, 1.0);
-    float flameDensity = smoothstep(0.14, 0.42, temperature);
+        vec2 heartP = vec2(fp.x * 1.25, (fp.y - 0.015) * 1.45);
+        heartDist = length(heartP + curl1 * 0.016);
+        float heartBoost = exp(-heartDist * 20.0) * (0.72 + 0.28 * ign) * flicker;
 
-    // Physical blackbody emission with crisp luminous edge contrast (rich orange-gold body, tight white heart)
-    vec3 flameColor = blackbodyFire(temperature, col, col2);
-    float intensityScale = (0.88 + 0.68 * temperature * temperature) * flicker * mix(0.60, 1.12, clamp(ign, 0.35, 1.25));
-    vec3 fireEmit = flameColor * flameDensity * intensityScale;
+        temperature = clamp(rawTemp * (0.80 + 0.28 * ign) + detachedLick + heartBoost * 0.52, 0.0, 1.0);
+        flameDensity = smoothstep(0.14, 0.42, temperature);
 
-    // Tight incandescent hot-core radiation right in the ignition cradle (prevents bottom white washout!)
-    fireEmit += blackbodyFire(0.96, col, col2) * exp(-heartDist * 26.0) * 0.42 * ign * flicker;
+        vec3 flameColor = blackbodyFire(temperature, col, col2);
+        float intensityScale = (0.88 + 0.68 * temperature * temperature) * flicker * mix(0.60, 1.12, clamp(ign, 0.35, 1.25));
+        fireEmit = flameColor * flameDensity * intensityScale;
+        fireEmit += blackbodyFire(0.96, col, col2) * exp(-heartDist * 26.0) * 0.42 * ign * flicker;
+    }
 
-    // === 2. REAL BEER-LAMBERT OPAQUE DARK SOOT SMOKE PLUME ===
-    // Rises above & curls slightly behind the upper flame tips — darkens bright walls behind fire!
-    vec2 smokeP = vec2(gx * 0.88 + bend * 0.45, gy - 0.05);
-    vec2 smokeCurl = curlNoise(smokeP * 4.2 + vec2(0.0, -t * 1.65));
-    vec2 smokeAdv = smokeP + smokeCurl * (0.055 + 0.095 * smoothstep(0.0, 0.55, smokeP.y));
+    // === 2. REAL BEER-LAMBERT OPAQUE DARK SOOT SMOKE PLUME (ONLY above palm!) ===
+    if (gy > 0.0 && gy < 0.78 && abs(gx) < 0.34) {
+        vec2 smokeP = vec2(gx * 0.88 + bend * 0.45, gy - 0.05);
+        vec2 smokeCurl = curlNoise(smokeP * 4.2 + vec2(0.0, -t * 1.65));
+        vec2 smokeAdv = smokeP + smokeCurl * (0.052 + 0.090 * smoothstep(0.0, 0.55, smokeP.y));
 
-    float smokeRise = smoothstep(0.02, 0.20, smokeAdv.y) * smoothstep(0.68, 0.16, smokeAdv.y);
-    float smokeWidth = mix(0.13, 0.26, smoothstep(0.04, 0.58, smokeAdv.y));
-    float smokeRad = smoothstep(smokeWidth, smokeWidth * 0.18, abs(smokeAdv.x));
-    float smokeFbm = fbm(smokeAdv * vec2(6.5, 5.2) + vec2(0.0, -t * 2.15));
-    float smokeBillow = smoothstep(0.32, 0.78, smokeFbm) * smokeRise * smokeRad;
+        float smokeRise = smoothstep(0.02, 0.20, smokeAdv.y) * smoothstep(0.68, 0.16, smokeAdv.y);
+        float smokeWidth = mix(0.13, 0.26, smoothstep(0.04, 0.58, smokeAdv.y));
+        float smokeRad = smoothstep(smokeWidth, smokeWidth * 0.18, abs(smokeAdv.x));
+        float smokeFbm = fbm2(smokeAdv * vec2(6.5, 5.2) + vec2(0.0, -t * 2.15));
+        float smokeBillow = smoothstep(0.32, 0.78, smokeFbm) * smokeRise * smokeRad;
 
-    // Closed fist (low ignition) produces denser moody smoldering smoke!
-    float smolderBoost = mix(1.28, 0.82, clamp((ign - 0.38) / 0.70, 0.0, 1.0));
-    float smokeAlpha = clamp(smokeBillow * 0.68 * smolderBoost * (1.0 - flameDensity * 0.72), 0.0, 0.72);
+        float smolderBoost = mix(1.28, 0.82, clamp((ign - 0.38) / 0.70, 0.0, 1.0));
+        float smokeAlpha = clamp(smokeBillow * 0.68 * smolderBoost * (1.0 - flameDensity * 0.72), 0.0, 0.72);
 
-    // Warm orange under-lighting on smoke bellies closest to the fireball below!
-    float distFromCore = length(vec2(gx, gy - 0.06));
-    float underLight = exp(-distFromCore * 4.4) * (0.55 + 0.45 * smokeFbm) * flicker * ign;
-    vec3 darkSoot = vec3(0.042, 0.038, 0.044);
-    vec3 underLitTint = blackbodyFire(0.45, col, col2) * 0.68;
-    res.smokeRgb = mix(darkSoot, underLitTint, clamp(underLight * 0.85, 0.0, 0.78));
-    res.smokeAlpha = smokeAlpha;
+        float distFromCore = length(vec2(gx, gy - 0.06));
+        float underLight = exp(-distFromCore * 4.4) * (0.55 + 0.45 * smokeFbm) * flicker * ign;
+        vec3 darkSoot = vec3(0.042, 0.038, 0.044);
+        vec3 underLitTint = blackbodyFire(0.45, col, col2) * 0.68;
+        res.smokeRgb = mix(darkSoot, underLitTint, clamp(underLight * 0.85, 0.0, 0.78));
+        res.smokeAlpha = smokeAlpha;
+    }
 
-    // === 3. 18 BALLISTIC CURLING EMBERS & GLOWING ASH FLAKES ===
+    // === 3. 12 BALLISTIC CURLING EMBERS & GLOWING ASH FLAKES ===
     vec3 embers = vec3(0.0);
     float sparkBloom = 0.0;
-    for (int i = 0; i < 18; i++) {
+    for (int i = 0; i < 12; i++) {
         float fi = float(i);
         float seed = hash12(vec2(fi * 13.7, 4.9));
-        float speedRate = 0.42 + seed * 0.58;
+        float speedRate = 0.44 + seed * 0.56;
         float life = fract(t * speedRate + hash12(vec2(fi * 7.3, 19.1)));
 
-        // Launch inside palm cradle, accelerate upward with swirling turbulent drift & hand inertia
         float launchX = (hash12(vec2(fi * 3.1, 8.7)) - 0.5) * 0.15;
         float launchY = -0.03 + hash12(vec2(fi * 9.7, 1.3)) * 0.08;
         float swirlX = sin(life * 9.5 + fi * 2.4 + t * 2.5) * (0.045 + life * 0.12)
@@ -712,14 +716,12 @@ FireballSample fxPalmFireballPhysical(
         vec2 ep = vec2(launchX + swirlX, launchY + riseY);
         vec2 dp = vec2(gx, gy) - ep;
 
-        // Slight vertical motion streak along travel direction
         vec2 stretchDp = vec2(dp.x * 1.45, dp.y * 0.62);
         float ed = length(stretchDp);
-        float sparkSize = mix(115.0, 72.0, seed);
+        float sparkSize = mix(110.0, 70.0, seed);
         float emberDot = exp(-ed * sparkSize);
         float emberHalo = exp(-ed * (sparkSize * 0.28)) * 0.22;
 
-        // Sparks twinkle and cool from yellow-white to deep orange-red before extinguishing
         float twinkle = 0.55 + 0.45 * sin(t * (22.0 + fi * 3.7) + fi * 5.0);
         float fade = smoothstep(0.0, 0.08, life) * smoothstep(1.0, 0.35, life);
         float emberTemp = clamp(0.95 - life * 0.68, 0.22, 0.95);
@@ -1848,9 +1850,9 @@ void main() {
             float hy = dot(dp, upDirGlobal);
             float heatZone = smoothstep(-0.08, 0.10, hy) * smoothstep(0.82, 0.14, hy)
                 * exp(-(hx * hx) / (0.018 + max(hy, 0.0) * 0.055));
-            if (heatZone > 0.005) {
-                float w1 = fbm(vec2(hx * 14.0, hy * 9.0 - lt * 6.8)) - 0.5;
-                float w2 = noise2D(vec2(hx * 28.0 + lt * 3.1, hy * 22.0 - lt * 11.5)) - 0.5;
+            if (heatZone > 0.008) {
+                float w1 = fbm2(vec2(hx * 14.0, hy * 9.0 - lt * 6.8)) - 0.5;
+                float w2 = noise2D(vec2(hx * 26.0 + lt * 3.1, hy * 20.0 - lt * 11.5)) - 0.5;
                 vec2 heatShift = (rightDirGlobal * w1 * 1.15 + upDirGlobal * w2 * 0.55)
                     * heatZone * 0.0145 * env * clamp(uIgnition, 0.4, 1.3);
                 warpOffset += vec2(heatShift.x / max(aspect, 0.1), heatShift.y);

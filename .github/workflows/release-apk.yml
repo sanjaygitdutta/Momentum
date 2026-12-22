@@ -68,12 +68,11 @@ jobs:
             Download **`${{ steps.apk.outputs.apk_name }}`** below to install directly on any Android 8.0+ phone, foldable, or tablet.
 
             ### Highlights
-            - **Offline 21-Keypoint MediaPipe Hand Tracking**: Bundled `hand_landmarker.task` tracks your true palm center, hand distance scale, and real Open-Palm Ignite vs. Closed-Fist Smolder geometry with zero false locks on faces or backgrounds
-            - **Offline On-Device Hollywood Realism Engine**: Bundled ML Kit Neural Selfie Segmentation + Face/Eye Tracking, Hardware 3D Gyroscope Real-Gravity Physics, and 4-Pass OpenGL ES 3.00 FBO Cinema Pipeline (Temporal Smoke/Ember Trails, Dual-Pass Optical Bloom, ACES Filmic Tone Mapping & CMOS Grain)
-            - **Ultra-Realistic #1 Inferno Palm Fireball**: Curl-noise fluid flames, physical 900K–6500K blackbody core, Beer-Lambert opaque dark soot smoke, convective heat-haze background refraction, 3D Sobel directional hand/face relighting, closed-fist smolder physics & layered Fire Foley SFX
-            - **Upgraded Magic Cam Controls**: Clear Front/Rear camera flip button right beside Record, right-side-up stretch-free camera preview, clean bottom navigation clearance & smart one-shot ignition haptics
+            - **Full-Screen TikTok/Reels-Style Pro Magic Cam**: Edge-to-edge live camera viewfinder (no bottom tab bar clutter), clean 1-row top bar, clearly labeled right-side pro rail (`Rear/Front`, `AI`, `Timer`, `FX`), and spacious bottom shutter dock (`Gallery` | `Record` | `Flip`)
+            - **60 FPS GPU Fireball + 30+ FPS MediaPipe 21-Keypoint Hand Tracking**: Bounding-box shader early-exit (~35× faster GPU), `720p` live FBO fillrate, `24–30 FPS` Camera2 AE target, `160×160` offline MediaPipe hand fast-path, and 3-tier CameraX hardware fallback cascade
+            - **Ultra-Realistic #1 Inferno Palm Fireball**: Curl-noise fluid flames, 900K–6500K blackbody core, Beer-Lambert opaque dark soot smoke, convective heat-haze background refraction, 3D Sobel directional hand/face relighting, closed-fist smolder physics & clean warm Fire Foley (zero auto hush-hush sound on tap!)
             - **203 Live 60fps GPU VFX** across **10 Categories** (**44 Free / 159 Pro**, including 36 Superhero Powers & 63 Global Festivals across 195 countries)
-            - **R8 Full Mode Shrunk (single DEX ~7.65 MB, ARM64 + ARMv7)** — Google Play 2027 compliant
+            - **R8 Full Mode Shrunk (single DEX ~8.26 MB, ARM64 + ARMv7)** — Google Play 2027 compliant
           files: |
             ${{ steps.apk.outputs.apk_name }}
             store_assets/play_store_icon_512.png

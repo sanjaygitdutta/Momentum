@@ -63,7 +63,7 @@ data class MomentumUiState(
     val manualSeekToken: Int = 0,
     val isPlaying: Boolean = true,
     val splitComparePosition: Float = 1.0f,
-    val showShootingGuide: Boolean = true,
+    val showShootingGuide: Boolean = false,
     val countdownEnabled: Boolean = false,
     val aiTrackingEnabled: Boolean = true,
     val detectedGesture: DetectedGesture = DetectedGesture.NONE,
@@ -167,9 +167,9 @@ class MomentumViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun selectQuickMagicTemplate(template: VfxTemplate, playAudio: Boolean = true) {
+    fun selectQuickMagicTemplate(template: VfxTemplate, playAudio: Boolean = false) {
         val resolved = FestivalRadarEngine.resolveTemplateForCountry(template, _uiState.value.selectedCountryIso)
-        haptics.pulseIgnite()
+        haptics.pulseTick()
         if (playAudio) {
             audioSynthesizer.playPreviewBurst(resolved.effectType, durationMs = 1_100)
         }

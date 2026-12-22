@@ -6,11 +6,14 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,16 +31,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Cameraswitch
-import androidx.compose.material.icons.rounded.CenterFocusStrong
-import androidx.compose.material.icons.rounded.Compare
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
@@ -46,7 +45,6 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -64,8 +62,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -85,11 +85,17 @@ import com.momentum.fx.ui.components.CameraHudLiveOverlay
 import com.momentum.fx.ui.components.GhostFrameOnionSkinOverlay
 import com.momentum.fx.ui.components.LiveVfxViewport
 import com.momentum.fx.ui.components.ShootingGuideOverlay
-import com.momentum.fx.ui.components.rememberAdaptiveLayoutSpec
 import com.momentum.fx.ui.theme.MomentumColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/**
+ * Full-Screen Immersive Pro Magic Cam (TikTok / Instagram Reels inspired):
+ *  - Edge-to-edge 60fps OpenGL live camera + 21-keypoint MediaPipe hand tracking (no bottom nav clutter!)
+ *  - Clean single top bar (Close | Active Effect + AI Hand Status | Studio)
+ *  - Clearly labeled right-side vertical pro camera rail (Flip, AI, Timer, FX)
+ *  - Spacious unclipped bottom shutter dock (Gallery | Record | Flip Camera)
+ */
 @Composable
 fun QuickMagicScreen(
     uiState: MomentumUiState,
@@ -108,6 +114,7 @@ fun QuickMagicScreen(
     onPreviewSfx: () -> Unit,
     onImportGalleryVideo: () -> Unit,
     onRecordedVideo: (Uri) -> Unit,
+    onBackHome: () -> Unit = {},
     onOpenStudio: () -> Unit
 ) {
     val context = LocalContext.current
@@ -138,6 +145,21 @@ fun QuickMagicScreen(
         hasAudioPerm = grants[Manifest.permission.RECORD_AUDIO] == true || hasAudioPerm
     }
 
+    // Automatically request camera permission once on entering Magic Cam if not granted yet
+    LaunchedEffect(Unit) {
+        if (!hasCameraPerm) {
+            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+        }
+    }
+
+    // Auto-dismiss transient camera notice cleanly
+    LaunchedEffect(cameraMessage) {
+        if (cameraMessage != null) {
+            delay(3_200L)
+            cameraMessage = null
+        }
+    }
+
     LaunchedEffect(isRecording) {
         if (isRecording) {
             recordSeconds = 0
@@ -151,7 +173,7 @@ fun QuickMagicScreen(
     val activeLayer = uiState.activeProject.vfxLayers.firstOrNull { it.id == uiState.selectedLayerId }
         ?: uiState.activeProject.vfxLayers.firstOrNull()
     val accent = Color(uiState.activeAccentHex)
-    val adaptive = rememberAdaptiveLayoutSpec()
+    val needPersonMask = activeLayer?.depthMode == DepthLayerMode.BEHIND_PERSON
 
     val sampledLayers = remember(uiState.activeProject, uiState.playheadMs) {
         uiState.activeProject.activeLayersAt(uiState.playheadMs)
@@ -194,7 +216,6 @@ fun QuickMagicScreen(
                 }
                 countdownNumber = 0
             }
-            onPreviewSfx()
             captureHandle.startRecording(
                 withAudio = hasAudioPerm,
                 onStarted = {
@@ -214,12 +235,14 @@ fun QuickMagicScreen(
         }
     }
 
+    val aiHandLocked = hasCameraPerm && uiState.aiTrackingEnabled && uiState.detectedGesture != DetectedGesture.NONE
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // Real-Time OpenGL ES 3.0 Camera + AI Vision Tracker + Superpower Viewport
+        // 1. Edge-to-Edge 60fps OpenGL Live Camera + 21-Keypoint Neural Hand Tracking Viewport
         LiveVfxViewport(
             renderParams = renderParams,
             modifier = Modifier.fillMaxSize(),
@@ -227,13 +250,14 @@ fun QuickMagicScreen(
             useFrontCamera = useFrontCamera,
             aiTrackingEnabled = uiState.aiTrackingEnabled,
             trackingMode = activeLayer?.trackingMode ?: TrackingMode.AI_HAND_PALM,
+            needPersonMask = needPersonMask,
             cameraCaptureHandle = captureHandle,
             onVisionTracked = onVisionTracked,
             onDragAnchor = onDragAnchor,
             onScaleRotate = onScaleRotate
         )
 
-        // Onion-Skin "Ghost Frame" Reference Overlay (for Teleport / Vanish / Clone Duel cuts!)
+        // 2. Optional Onion-Skin Ghost Frame Overlay (for Teleport / Clone Duel cuts)
         if (uiState.showGhostFrame) {
             GhostFrameOnionSkinOverlay(
                 ghostBitmap = uiState.ghostFrameBitmap,
@@ -241,7 +265,7 @@ fun QuickMagicScreen(
             )
         }
 
-        // Viral Prank & Cinematic HUD Overlay (Breaking News / CCTV / Drone FLIR / Clone Duel line)
+        // 3. Optional Cinematic HUD Overlay (Breaking News / CCTV / Drone FLIR / Clone Duel)
         CameraHudLiveOverlay(
             hudMode = uiState.activeProject.hudMode,
             headline = uiState.activeProject.breakingNewsHeadline,
@@ -249,20 +273,19 @@ fun QuickMagicScreen(
             cloneDuelMode = uiState.activeProject.cloneDuelMode
         )
 
-        // Real-Time On-Screen Beginner Shooting Guide (auto-hides dashed ring once AI locks onto your real hand!)
-        if (uiState.showShootingGuide) {
-            val aiHandLocked = hasCameraPerm && uiState.aiTrackingEnabled && uiState.detectedGesture != DetectedGesture.NONE
+        // 4. Optional Subtle Shooting Guide (only shown when Guide enabled & hand not yet locked!)
+        if (uiState.showShootingGuide && !aiHandLocked && !isRecording) {
             ShootingGuideOverlay(
                 guideShape = uiState.selectedTemplate.guideShape,
                 instruction = uiState.selectedTemplate.guideInstruction,
                 accentColor = accent,
                 anchorX = activeLayer?.anchorX ?: 0.5f,
                 anchorY = activeLayer?.anchorY ?: 0.52f,
-                showTargetRing = !aiHandLocked
+                showTargetRing = true
             )
         }
 
-        // Countdown Overlay (3... 2... 1...)
+        // 5. Countdown Overlay (3... 2... 1...)
         if (countdownNumber > 0) {
             Box(
                 modifier = Modifier
@@ -279,74 +302,84 @@ fun QuickMagicScreen(
             }
         }
 
-        // Floating Glass Top HUD Controls
+        // 6. Clean Single-Row Top Camera Bar: [✕ Home]   [Active FX • AI Status]   [Studio →]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(listOf(Color(0xDD05070D), Color.Transparent))
-                )
+                .background(Brush.verticalGradient(listOf(Color(0xBB05070D), Color.Transparent)))
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
+            // Clean Close / Home circle button
+            Box(
                 modifier = Modifier
-                    .weight(1f, fill = false)
-                    .horizontalScroll(rememberScrollState())
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xAA0C1222))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 5.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xAA0D1322))
+                    .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                    .clickable {
+                        if (isRecording) {
+                            captureHandle.stopRecording()
+                            isRecording = false
+                        }
+                        onBackHome()
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                HudIconChip(
-                    icon = Icons.Rounded.AutoFixHigh,
-                    active = uiState.aiTrackingEnabled,
-                    accent = MomentumColors.EmeraldGlow,
-                    contentDesc = "Toggle AI Vision Tracking",
-                    onClick = onToggleAiTracking
-                )
-                HudIconChip(
-                    icon = Icons.Rounded.Layers,
-                    active = uiState.showGhostFrame,
-                    accent = MomentumColors.NeonCyan,
-                    contentDesc = "Toggle Onion-Skin Ghost Frame",
-                    onClick = onToggleGhostFrame
-                )
-                HudIconChip(
-                    icon = Icons.Rounded.Compare,
-                    active = uiState.activeProject.cloneDuelMode,
-                    accent = MomentumColors.PlasmaViolet,
-                    contentDesc = "Toggle Duel Yourself Clone Mode",
-                    onClick = onToggleCloneDuel
-                )
-                HudIconChip(
-                    icon = Icons.Rounded.CenterFocusStrong,
-                    active = uiState.showShootingGuide,
-                    accent = accent,
-                    contentDesc = "Toggle Shooting Guide",
-                    onClick = onToggleGuide
-                )
-                HudIconChip(
-                    icon = Icons.Rounded.Timer,
-                    active = uiState.countdownEnabled,
-                    accent = accent,
-                    contentDesc = "Toggle 3s Timer",
-                    onClick = onToggleCountdown
-                )
-                HudIconChip(
-                    icon = Icons.Rounded.Cameraswitch,
-                    active = false,
-                    accent = accent,
-                    contentDesc = "Flip Camera",
-                    onClick = { useFrontCamera = !useFrontCamera }
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Back to Home",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
+            // Single Minimal Center Status Pill (Active Effect + Live Hand Tracking state)
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (aiHandLocked) Color(0xCC0C291E) else Color(0xB80B101E),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (aiHandLocked) MomentumColors.EmeraldGlow else Color.White.copy(alpha = 0.2f)
+                ),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(horizontal = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (aiHandLocked) MomentumColors.EmeraldGlow else accent)
+                    )
+                    Text(
+                        text = if (isRecording) {
+                            "● REC 00:${recordSeconds.toString().padStart(2, '0')}"
+                        } else if (!hasCameraPerm) {
+                            uiState.selectedTemplate.name
+                        } else if (uiState.aiTrackingEnabled) {
+                            if (aiHandLocked) uiState.detectedGesture.label else "${uiState.selectedTemplate.name} • Show Palm"
+                        } else {
+                            "${uiState.selectedTemplate.name} • Drag Mode"
+                        },
+                        color = if (aiHandLocked) MomentumColors.EmeraldGlow else Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Studio Editor Button
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = Color.Transparent,
@@ -357,79 +390,91 @@ fun QuickMagicScreen(
                     .clickable { onOpenStudio() }
             ) {
                 Text(
-                    text = "Studio →",
+                    text = "Studio",
                     color = Color.White,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             }
         }
 
-        // Live AI Tracking Gesture Status Pill + Active Camera Lens Indicator (cleanly below top guide pill!)
-        if (hasCameraPerm && !isRecording) {
-            val locked = uiState.aiTrackingEnabled && uiState.detectedGesture != DetectedGesture.NONE
-            Row(
+        // 7. Right-Side Vertical Pro Camera Rail (TikTok / Instagram Reels style — clear icon + label!)
+        if (!isRecording) {
+            Column(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 104.dp, end = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp, bottom = 76.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xBB0C1324),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                    modifier = Modifier.clickable { useFrontCamera = !useFrontCamera }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Cameraswitch,
-                            contentDescription = "Switch Front/Back Camera",
-                            tint = MomentumColors.NeonCyan,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = if (useFrontCamera) "Front" else "Rear",
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                if (uiState.aiTrackingEnabled) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (locked) Color(0xCC0D2A1F) else Color(0xBB0C1324),
-                        border = BorderStroke(1.dp, if (locked) MomentumColors.EmeraldGlow else MomentumColors.StrokeSubtle),
-                        modifier = Modifier.clickable { onPreviewSfx() }
-                    ) {
-                        Text(
-                            text = if (locked) "AI: ${uiState.detectedGesture.label}" else "AI: Show Palm ✋",
-                            color = if (locked) MomentumColors.EmeraldGlow else MomentumColors.TextSecondary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
+                CameraSideTool(
+                    icon = Icons.Rounded.Cameraswitch,
+                    label = if (useFrontCamera) "Rear" else "Front",
+                    active = false,
+                    accent = MomentumColors.NeonCyan,
+                    onClick = { useFrontCamera = !useFrontCamera }
+                )
+                CameraSideTool(
+                    icon = Icons.Rounded.AutoFixHigh,
+                    label = if (uiState.aiTrackingEnabled) "AI On" else "Manual",
+                    active = uiState.aiTrackingEnabled,
+                    accent = MomentumColors.EmeraldGlow,
+                    onClick = onToggleAiTracking
+                )
+                CameraSideTool(
+                    icon = Icons.Rounded.Timer,
+                    label = if (uiState.countdownEnabled) "3s On" else "Timer",
+                    active = uiState.countdownEnabled,
+                    accent = accent,
+                    onClick = onToggleCountdown
+                )
+                CameraSideTool(
+                    icon = Icons.Rounded.Tune,
+                    label = "FX",
+                    active = showTunePanel,
+                    accent = accent,
+                    onClick = { showTunePanel = !showTunePanel }
+                )
             }
         }
 
-        // Camera Permission / Recording Status Banner
-        if (!hasCameraPerm) {
+        // 8. Live Recording Director Cue Banner
+        if (isRecording) {
+            val script = uiState.selectedTemplate.motionMatch
+            val cuePhase = when {
+                recordSeconds < 3 -> "1. BUILD-UP • ${script.buildupCue}"
+                recordSeconds < 7 -> "⚡ PEAK ACTION! • ${script.peakActionCue}"
+                else -> "3. AFTERMATH • ${script.aftermathCue}"
+            }
+            val cueBg = if (recordSeconds in 3..6) Color(0xEEFF5E1A) else Color(0xCC0D1322)
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xCC111829),
-                border = BorderStroke(1.dp, MomentumColors.NeonCyan.copy(alpha = 0.5f)),
+                color = cueBg,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 122.dp)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, start = 20.dp, end = 20.dp)
+            ) {
+                Text(
+                    text = cuePhase,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        // 9. Clean Enable Camera Prompt (only if permission denied)
+        if (!hasCameraPerm) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xDD10182B),
+                border = BorderStroke(1.2.dp, MomentumColors.NeonCyan.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .align(Alignment.Center)
                     .clickable {
                         permissionLauncher.launch(
                             arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
@@ -437,112 +482,89 @@ fun QuickMagicScreen(
                     }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Videocam, contentDescription = null, tint = MomentumColors.NeonCyan, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Rounded.Videocam, contentDescription = null, tint = MomentumColors.NeonCyan, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "Studio Live Preview • Tap to Enable Camera",
+                        text = "Tap to Enable Live Camera",
                         color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        } else if (isRecording) {
-            val script = uiState.selectedTemplate.motionMatch
-            val cuePhase = when {
-                recordSeconds < 3 -> "1. BUILD-UP • ${script.buildupCue}"
-                recordSeconds < 7 -> "⚡ PEAK ACTION! • ${script.peakActionCue}"
-                else -> "3. AFTERMATH • ${script.aftermathCue}"
-            }
-            val cueBg = if (recordSeconds in 3..6) Color(0xEEFF5E1A) else Color(0xDD111A2E)
-
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 120.dp, start = 16.dp, end = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xDDCC1936)
-                ) {
-                    Text(
-                        text = "● REC  00:${recordSeconds.toString().padStart(2, '0')}  •  MotionMatch™ Active",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = cueBg,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f))
-                ) {
-                    Text(
-                        text = cuePhase,
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
         }
 
+        // Transient error notice
         cameraMessage?.let { msg ->
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = Color(0xDD2B1218),
+                border = BorderStroke(1.dp, Color(0x88FF5566)),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 24.dp)
             ) {
-                Text(msg, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                Text(msg, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(14.dp))
             }
         }
 
-        // Bottom Controls Stack (properly cleared above Android 3-button / gesture nav + Floating Dock!)
+        // 10. Full-Screen Bottom Camera Dock (Clean, Spacious, Zero Bottom Tab Bar Clutter!)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .background(
-                    Brush.verticalGradient(listOf(Color.Transparent, Color(0xDF05070D), Color(0xFC05070D)))
+                    Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC04060B), Color(0xF504060B)))
                 )
                 .navigationBarsPadding()
-                .padding(bottom = if (adaptive.useNavigationRail) 16.dp else 94.dp, top = 12.dp),
+                .padding(bottom = 18.dp, top = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Collapsible Live Superpower Customizer Drawer (clean max width on tablets)
-            AnimatedVisibility(visible = showTunePanel && activeLayer != null) {
+            // Collapsible Pro FX Customizer Sheet (Color, Behind-You Mask, Glow, Shake, Guide, Ghost, Clone, HUD, LUT)
+            AnimatedVisibility(
+                visible = showTunePanel && activeLayer != null,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 }
+            ) {
                 activeLayer?.let { layer ->
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 620.dp)
                             .padding(horizontal = 14.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color(0xE0111626),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xEE0D1220),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f))
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
-                            Text(
-                                text = "Customize ${layer.name} (Drag & Pinch Directly on Screen!)",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${layer.name} • Pinch & Drag on Screen",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Done",
+                                    color = accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.clickable { showTunePanel = false }
+                                )
+                            }
 
-                            // Live Color Swatch Strip
+                            // Color Swatches
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(VfxCatalog.colorSwatches) { swatch ->
                                     val selected = swatch.hex == layer.colorHex
@@ -563,9 +585,9 @@ fun QuickMagicScreen(
                                 }
                             }
 
-                            // Depth Layer Mode (Behind You vs In Front)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                DepthLayerMode.entries.forEach { mode ->
+                            // Depth + Quick Mode Toggles (Behind You, Guide Ring, Ghost Cut, Clone Duel, Test SFX)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(DepthLayerMode.entries) { mode ->
                                     FilterChip(
                                         selected = layer.depthMode == mode,
                                         onClick = { onUpdateLayer { it.copy(depthMode = mode) } },
@@ -574,6 +596,34 @@ fun QuickMagicScreen(
                                             selectedContainerColor = accent,
                                             selectedLabelColor = Color.Black
                                         )
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = uiState.showShootingGuide,
+                                        onClick = onToggleGuide,
+                                        label = { Text("Guide", fontSize = 10.sp) }
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = uiState.showGhostFrame,
+                                        onClick = onToggleGhostFrame,
+                                        label = { Text("Ghost Cut", fontSize = 10.sp) }
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = uiState.activeProject.cloneDuelMode,
+                                        onClick = onToggleCloneDuel,
+                                        label = { Text("Clone Duel", fontSize = 10.sp) }
+                                    )
+                                }
+                                item {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = onPreviewSfx,
+                                        label = { Text("Test SFX", fontSize = 10.sp) }
                                     )
                                 }
                             }
@@ -585,13 +635,13 @@ fun QuickMagicScreen(
                                 onValueChange = { v -> onUpdateLayer { it.copy(glowSpill = v) } }
                             )
                             CompactSliderRow(
-                                label = "Impact Shake",
+                                label = "Shake",
                                 value = layer.cameraShake,
                                 accent = accent,
                                 onValueChange = { v -> onUpdateLayer { it.copy(cameraShake = v) } }
                             )
 
-                            // Viral Prank & Cinematic HUD Strip (Breaking News, CCTV, Thermal FLIR, Anime Impact)
+                            // Camera HUD & Filmic Color LUT Strips
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(CameraHudMode.entries) { hud ->
                                     val sel = uiState.activeProject.hudMode == hud
@@ -611,7 +661,6 @@ fun QuickMagicScreen(
                                 }
                             }
 
-                            // Filmic LUT Strip
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(ColorLutPreset.entries) { lut ->
                                     val sel = uiState.activeProject.colorLut == lut
@@ -635,52 +684,54 @@ fun QuickMagicScreen(
                 }
             }
 
-            // Effect Quick-Switcher Strip with color glow dots
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(VfxCatalog.templates.filter { uiState.isTemplateAccessible(it) }) { template ->
-                    val selected = template.id == uiState.selectedTemplate.id
-                    val chipColor = Color(template.defaultColorHex)
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) chipColor.copy(alpha = 0.28f) else Color(0xBB101729),
-                        border = BorderStroke(
-                            width = if (selected) 1.6.dp else 1.dp,
-                            color = if (selected) chipColor else Color.White.copy(alpha = 0.14f)
-                        ),
-                        modifier = Modifier.clickable { onSelectTemplate(template) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Sleek Horizontal VFX Effect Switcher (silent clean tactile switch — zero auto hush-hush noise!)
+            if (!isRecording) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(VfxCatalog.templates.filter { uiState.isTemplateAccessible(it) }) { template ->
+                        val selected = template.id == uiState.selectedTemplate.id
+                        val chipColor = Color(template.defaultColorHex)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) chipColor.copy(alpha = 0.28f) else Color(0xAA0E1526),
+                            border = BorderStroke(
+                                width = if (selected) 1.6.dp else 1.dp,
+                                color = if (selected) chipColor else Color.White.copy(alpha = 0.16f)
+                            ),
+                            modifier = Modifier.clickable { onSelectTemplate(template) }
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(chipColor)
-                            )
-                            Text(
-                                text = template.name,
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(chipColor)
+                                )
+                                Text(
+                                    text = template.name,
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Main Action Bar: Gallery | Flip Camera (Front/Rear) | Record Superpower | Tune FX
+            // Spacious Pro Camera Action Bar:  [Gallery]   [● BIG RECORD SHUTTER]   [Flip Camera]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 520.dp)
-                    .padding(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .widthIn(max = 460.dp)
+                    .padding(horizontal = 32.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
@@ -689,52 +740,29 @@ fun QuickMagicScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(50.dp)
                             .clip(CircleShape)
-                            .background(MomentumColors.SurfaceElevated)
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.VideoLibrary, contentDescription = "Import Video", tint = Color.White, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text("Gallery", color = MomentumColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable { useFrontCamera = !useFrontCamera }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xCC132238))
-                            .border(1.2.dp, MomentumColors.NeonCyan.copy(alpha = 0.7f), CircleShape),
+                            .background(Color(0xBB141B2D))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Rounded.Cameraswitch,
-                            contentDescription = "Switch Front and Back Camera",
-                            tint = MomentumColors.NeonCyan,
-                            modifier = Modifier.size(21.dp)
+                            imageVector = Icons.Rounded.VideoLibrary,
+                            contentDescription = "Import Gallery Video",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (useFrontCamera) "Rear Cam" else "Selfie Cam",
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text("Gallery", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
 
-                // Glowing Superpower Record Button
+                // Cinema Record Shutter
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(80.dp)
                         .clip(CircleShape)
-                        .border(3.5.dp, accent, CircleShape)
+                        .border(4.dp, Color.White.copy(alpha = 0.92f), CircleShape)
                         .padding(6.dp)
                         .clip(CircleShape)
                         .background(if (isRecording) MomentumColors.CrimsonLaser else accent)
@@ -742,38 +770,49 @@ fun QuickMagicScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     if (isRecording) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "Stop Recording", tint = Color.White, modifier = Modifier.size(30.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = "Stop Recording",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
+                                .size(24.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.9f))
+                                .background(Color.White.copy(alpha = 0.92f))
                         )
                     }
                 }
 
+                // Prominent Thumb-Reach Front / Rear Camera Switch
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable { showTunePanel = !showTunePanel }
+                    modifier = Modifier.clickable { useFrontCamera = !useFrontCamera }
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(50.dp)
                             .clip(CircleShape)
-                            .background(if (showTunePanel) accent else MomentumColors.SurfaceElevated)
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                            .background(Color(0xBB102235))
+                            .border(1.2.dp, MomentumColors.NeonCyan.copy(alpha = 0.7f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Rounded.Tune,
-                            contentDescription = "Customize FX",
-                            tint = if (showTunePanel) Color.Black else Color.White,
-                            modifier = Modifier.size(20.dp)
+                            imageVector = Icons.Rounded.Cameraswitch,
+                            contentDescription = "Switch Front and Rear Camera",
+                            tint = MomentumColors.NeonCyan,
+                            modifier = Modifier.size(23.dp)
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text("Tune FX", color = MomentumColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = if (useFrontCamera) "Rear Cam" else "Selfie",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -781,26 +820,42 @@ fun QuickMagicScreen(
 }
 
 @Composable
-private fun HudIconChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun CameraSideTool(
+    icon: ImageVector,
+    label: String,
     active: Boolean,
     accent: Color,
-    contentDesc: String,
     onClick: () -> Unit
 ) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            .background(if (active) accent.copy(alpha = 0.3f) else Color(0x88131929))
-            .border(1.dp, if (active) accent else Color.White.copy(alpha = 0.2f), CircleShape)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickable(onClick = onClick)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDesc,
-            tint = if (active) accent else Color.White,
-            modifier = Modifier.size(20.dp)
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(if (active) accent.copy(alpha = 0.28f) else Color(0x990C111E))
+                .border(
+                    width = 1.2.dp,
+                    color = if (active) accent else Color.White.copy(alpha = 0.22f),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (active) accent else Color.White,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = label,
+            color = if (active) accent else Color.White,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold
         )
     }
 }
@@ -821,7 +876,7 @@ internal fun CompactSliderRow(
             text = label,
             color = MomentumColors.TextSecondary,
             fontSize = 11.sp,
-            modifier = Modifier.width(86.dp)
+            modifier = Modifier.width(76.dp)
         )
         Slider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),

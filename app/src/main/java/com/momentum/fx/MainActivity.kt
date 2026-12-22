@@ -161,8 +161,8 @@ fun MomentumRootApp(viewModel: MomentumViewModel = viewModel()) {
                 }
             ) { _ ->
                 Row(modifier = Modifier.fillMaxSize()) {
-                    // Tablets, Foldables & Wide Landscape: sleek left-side Cinema Navigation Rail
-                    if (adaptive.useNavigationRail && currentRoute != AppRoutes.EXPORT) {
+                    // Tablets, Foldables & Wide Landscape: sleek left-side Cinema Navigation Rail (hidden in full-screen Camera & Export)
+                    if (adaptive.useNavigationRail && currentRoute != AppRoutes.EXPORT && currentRoute != AppRoutes.QUICK_MAGIC) {
                         CinemaNavigationRail(
                             items = cinemaDockItems,
                             currentRoute = currentRoute,
@@ -244,6 +244,14 @@ fun MomentumRootApp(viewModel: MomentumViewModel = viewModel()) {
                                 onPreviewSfx = viewModel::previewSelectedLayerSfx,
                                 onImportGalleryVideo = ::launchGalleryImport,
                                 onRecordedVideo = viewModel::attachRecordedClip,
+                                onBackHome = {
+                                    navController.navigate(AppRoutes.DISCOVER) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onOpenStudio = {
                                     navController.navigate(AppRoutes.STUDIO) {
                                         launchSingleTop = true
@@ -346,8 +354,8 @@ fun MomentumRootApp(viewModel: MomentumViewModel = viewModel()) {
                         }
                     }
 
-                        // Phones & Narrow Windows: Floating Dark-Glass Pill Navigation Dock
-                        if (!adaptive.useNavigationRail && currentRoute != AppRoutes.EXPORT) {
+                        // Phones & Narrow Windows: Floating Dark-Glass Pill Navigation Dock (hidden in immersive full-screen Magic Cam & Export!)
+                        if (!adaptive.useNavigationRail && currentRoute != AppRoutes.EXPORT && currentRoute != AppRoutes.QUICK_MAGIC) {
                             FloatingCinemaDock(
                                 items = cinemaDockItems,
                                 currentRoute = currentRoute,
