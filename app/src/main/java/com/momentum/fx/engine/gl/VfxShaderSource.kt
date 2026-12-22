@@ -20,14 +20,19 @@ object VfxShaderSource {
         layout(location = 1) in vec2 aTexCoord;
         uniform mat4 uTexMatrix;
         uniform int uMirrorX;
+        uniform vec2 uCamCropScale;
         out vec2 vUv;
         out vec2 vTexUv;
         void main() {
             gl_Position = vec4(aPosition, 0.0, 1.0);
             vec2 screenUv = aTexCoord;
             vUv = screenUv;
-            vec2 srcUv = uMirrorX == 1 ? vec2(1.0 - screenUv.x, screenUv.y) : screenUv;
-            vec4 transformed = uTexMatrix * vec4(srcUv, 0.0, 1.0);
+            vec2 crop = max(uCamCropScale, vec2(0.25));
+            vec2 croppedUv = (screenUv - 0.5) * crop + 0.5;
+            float stX = (uMirrorX == 1) ? (1.0 - croppedUv.x) : croppedUv.x;
+            // Android SurfaceTexture.getTransformMatrix expects OpenGL bottom-up Y (0=bottom, 1=top)
+            float stY = 1.0 - croppedUv.y;
+            vec4 transformed = uTexMatrix * vec4(stX, stY, 0.0, 1.0);
             vTexUv = transformed.xy;
         }
     """.trimIndent()
@@ -199,10 +204,10 @@ object VfxShaderSource {
         vec3 extractBloom(vec2 uv) {
             vec4 s = texture(uInputTex, clamp(uv, 0.002, 0.998));
             float lum = dot(s.rgb, vec3(0.299, 0.587, 0.114));
-            // Strictly prioritize CGI VFX emission (stored in s.a) + extreme specular sparks
-            float vfxEnergy = s.a * smoothstep(0.18, 0.88, lum + s.a * 0.55);
-            float naturalSpec = smoothstep(0.94, 1.0, lum) * 0.10;
-            return s.rgb * clamp(vfxEnergy * 1.35 + naturalSpec, 0.0, 1.6);
+            // Tight cinema highlight threshold so blazing cores bloom softly without washing out bright flames
+            float vfxEnergy = s.a * smoothstep(0.42, 0.96, lum + s.a * 0.30);
+            float naturalSpec = smoothstep(0.95, 1.0, lum) * 0.06;
+            return s.rgb * clamp(vfxEnergy * 0.95 + naturalSpec, 0.0, 1.25);
         }
 
         void main() {
@@ -275,16 +280,16 @@ object VfxShaderSource {
                 return;
             }
 
-            // Wide optical cinema bloom + subtle horizontal anamorphic warmth across blazing VFX cores
+            // Balanced optical cinema bloom + subtle horizontal anamorphic warmth (keeps flames crisp & rich!)
             vec3 bloom = texture(uBloomTex, vFboUv).rgb;
             vec3 anamorphic = (
-                texture(uBloomTex, clamp(vFboUv + vec2(0.032, 0.0), 0.002, 0.998)).rgb +
-                texture(uBloomTex, clamp(vFboUv - vec2(0.032, 0.0), 0.002, 0.998)).rgb +
-                texture(uBloomTex, clamp(vFboUv + vec2(0.068, 0.0), 0.002, 0.998)).rgb * 0.55 +
-                texture(uBloomTex, clamp(vFboUv - vec2(0.068, 0.0), 0.002, 0.998)).rgb * 0.55
-            ) * 0.085;
+                texture(uBloomTex, clamp(vFboUv + vec2(0.028, 0.0), 0.002, 0.998)).rgb +
+                texture(uBloomTex, clamp(vFboUv - vec2(0.028, 0.0), 0.002, 0.998)).rgb +
+                texture(uBloomTex, clamp(vFboUv + vec2(0.060, 0.0), 0.002, 0.998)).rgb * 0.45 +
+                texture(uBloomTex, clamp(vFboUv - vec2(0.060, 0.0), 0.002, 0.998)).rgb * 0.45
+            ) * 0.052;
 
-            vec3 hdr = color + bloom * 0.52 + anamorphic;
+            vec3 hdr = color + bloom * 0.28 + anamorphic;
 
             // Blend ACES filmic roll-off smoothly where bright VFX emission is active
             // so real skin tones stay authentic while blazing fire cores become creamy white-hot!
@@ -326,6 +331,7 @@ object VfxShaderSource {
             uniform int uHasTrail;
             uniform mat4 uTexMatrix;
             uniform int uMirrorX;
+            uniform vec2 uCamCropScale;
             """.trimIndent()
         } else {
             """
@@ -339,8 +345,9 @@ object VfxShaderSource {
         val screenDeltaHelper = if (useExternalOes) {
             """
             vec2 screenDeltaToTexDelta(vec2 dScreen) {
-                vec2 dSrc = vec2(uMirrorX == 1 ? -dScreen.x : dScreen.x, dScreen.y);
-                return (uTexMatrix * vec4(dSrc, 0.0, 0.0)).xy;
+                vec2 dCrop = dScreen * max(uCamCropScale, vec2(0.25));
+                vec2 dSt = vec2(uMirrorX == 1 ? -dCrop.x : dCrop.x, -dCrop.y);
+                return (uTexMatrix * vec4(dSt, 0.0, 0.0)).xy;
             }
             """.trimIndent()
         } else {
@@ -646,21 +653,21 @@ FireballSample fxPalmFireballPhysical(
     float wispMask = smoothstep(0.10, 0.26, fp.y) * smoothstep(0.46, 0.22, fp.y) * smoothstep(0.16, 0.02, abs(advected.x));
     float detachedLick = smoothstep(0.56, 0.86, turbA * 0.55 + ridgeSharp * 0.55) * wispMask * 0.68;
 
-    // Compact white-hot 6500K plasma/gas ignition heart resting just above palm center
-    vec2 heartP = vec2(fp.x * 1.15, (fp.y - 0.015) * 1.35);
+    // Compact white-hot 6500K plasma/gas ignition heart resting tightly above palm center
+    vec2 heartP = vec2(fp.x * 1.25, (fp.y - 0.015) * 1.45);
     float heartDist = length(heartP + curl1 * 0.016);
-    float heartBoost = exp(-heartDist * 16.5) * (0.85 + 0.35 * ign) * flicker;
+    float heartBoost = exp(-heartDist * 20.0) * (0.72 + 0.28 * ign) * flicker;
 
-    float temperature = clamp(rawTemp * (0.82 + 0.32 * ign) + detachedLick + heartBoost * 0.62, 0.0, 1.0);
-    float flameDensity = smoothstep(0.11, 0.38, temperature);
+    float temperature = clamp(rawTemp * (0.80 + 0.28 * ign) + detachedLick + heartBoost * 0.52, 0.0, 1.0);
+    float flameDensity = smoothstep(0.14, 0.42, temperature);
 
-    // Physical blackbody emission with crisp luminous edge contrast
+    // Physical blackbody emission with crisp luminous edge contrast (rich orange-gold body, tight white heart)
     vec3 flameColor = blackbodyFire(temperature, col, col2);
-    float intensityScale = (0.95 + 0.85 * temperature * temperature) * flicker * mix(0.65, 1.22, clamp(ign, 0.35, 1.25));
+    float intensityScale = (0.88 + 0.68 * temperature * temperature) * flicker * mix(0.60, 1.12, clamp(ign, 0.35, 1.25));
     vec3 fireEmit = flameColor * flameDensity * intensityScale;
 
-    // Subtle incandescent hot-core radiation right in the ignition cradle
-    fireEmit += blackbodyFire(0.96, col, col2) * exp(-heartDist * 22.0) * 0.72 * ign * flicker;
+    // Tight incandescent hot-core radiation right in the ignition cradle (prevents bottom white washout!)
+    fireEmit += blackbodyFire(0.96, col, col2) * exp(-heartDist * 26.0) * 0.42 * ign * flicker;
 
     // === 2. REAL BEER-LAMBERT OPAQUE DARK SOOT SMOKE PLUME ===
     // Rises above & curls slightly behind the upper flame tips — darkens bright walls behind fire!
@@ -723,10 +730,10 @@ FireballSample fxPalmFireballPhysical(
     }
 
     res.fireRgb = fireEmit + embers * (0.75 + 0.35 * ign);
-    // Emit bright core + tongue peaks + sparks into Pass 3 Optical Cinema Bloom
+    // Emit ONLY tight hot core + flame peaks + sparks into Pass 3 Optical Cinema Bloom
     res.bloomMask = clamp(
-        smoothstep(0.50, 0.96, temperature) * flameDensity * 0.95 +
-        exp(-heartDist * 14.0) * 0.85 * ign +
+        smoothstep(0.62, 0.98, temperature) * flameDensity * 0.76 +
+        exp(-heartDist * 19.0) * 0.62 * ign +
         sparkBloom,
         0.0,
         1.0

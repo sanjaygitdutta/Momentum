@@ -10,6 +10,7 @@ camerax = "1.4.1"
 media3 = "1.5.1"
 mlkitSelfieSeg = "16.0.0-beta6"
 mlkitFace = "16.1.7"
+mediapipeTasksVision = "0.10.14"
 coroutines = "1.9.0"
 junit = "4.13.2"
 
@@ -42,9 +43,10 @@ androidx-media3-effect = { group = "androidx.media3", name = "media3-effect", ve
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
 androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
 
-# On-Device Neural Vision (100% Offline Bundled Models: Person Cutout + Face/Eye Landmarks)
+# On-Device Neural Vision (100% Offline Bundled Models: 21-Keypoint Hand Skeleton + Person Cutout + Face/Eye Landmarks)
 mlkit-segmentation-selfie = { group = "com.google.mlkit", name = "segmentation-selfie", version.ref = "mlkitSelfieSeg" }
 mlkit-face-detection = { group = "com.google.mlkit", name = "face-detection", version.ref = "mlkitFace" }
+mediapipe-tasks-vision = { group = "com.google.mediapipe", name = "tasks-vision", version.ref = "mediapipeTasksVision" }
 
 # Coroutines & Testing
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }

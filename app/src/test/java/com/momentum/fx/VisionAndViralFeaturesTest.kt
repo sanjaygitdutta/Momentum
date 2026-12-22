@@ -4,6 +4,7 @@ import com.momentum.fx.domain.TrackingMode
 import com.momentum.fx.domain.VoiceFxPreset
 import com.momentum.fx.engine.ai.DetectedGesture
 import com.momentum.fx.engine.ai.GyroWorldTracker
+import com.momentum.fx.engine.ai.HandPoint2D
 import com.momentum.fx.engine.ai.SmartVisionTracker
 import com.momentum.fx.engine.audio.MomentumVoiceAudioProcessor
 import com.momentum.fx.engine.gl.MomentumGlEffect
@@ -235,9 +236,78 @@ class VisionAndViralFeaturesTest {
         assertTrue(export.contains("FireballSample fxPalmFireballPhysical"))
         assertTrue(export.contains("exportAces"))
 
+        assertTrue(VfxShaderSource.VERTEX_SHADER_PREVIEW.contains("float stY = 1.0 - croppedUv.y"))
+        assertTrue(VfxShaderSource.VERTEX_SHADER_PREVIEW.contains("uniform vec2 uCamCropScale"))
         assertTrue(VfxShaderSource.VERTEX_SHADER_POST.contains("out vec2 vFboUv"))
         assertTrue(VfxShaderSource.FRAGMENT_SHADER_TRAIL.contains("uniform sampler2D uPrevTrailTex"))
         assertTrue(VfxShaderSource.FRAGMENT_SHADER_BLOOM.contains("extractBloom"))
         assertTrue(VfxShaderSource.FRAGMENT_SHADER_COMPOSITE.contains("acesFilmic"))
+    }
+
+    @Test
+    fun `mediapipe 21-keypoint neural hand analyzer accurately locks palm, fist smolder, two hands, and rejects empty frames`() {
+        val tracker = SmartVisionTracker()
+
+        // Helper building a realistic 21-landmark hand skeleton centered around (cx, cy)
+        fun makeHand(cx: Float, cy: Float, span: Float, fingersOpen: Boolean): List<HandPoint2D> {
+            val pts = MutableList(21) { HandPoint2D(cx, cy) }
+            val wristY = cy + span
+            pts[0] = HandPoint2D(cx, wristY) // Wrist
+            // Knuckles (MCPs: 5, 9, 13, 17)
+            pts[5] = HandPoint2D(cx - span * 0.45f, cy)
+            pts[9] = HandPoint2D(cx - span * 0.12f, cy - span * 0.05f)
+            pts[13] = HandPoint2D(cx + span * 0.18f, cy)
+            pts[17] = HandPoint2D(cx + span * 0.45f, cy + span * 0.10f)
+            // Fingertips (8, 12, 16, 20): extended upward when open, curled back near palm when closed fist
+            val tipLift = if (fingersOpen) span * 0.95f else -span * 0.05f
+            pts[8] = HandPoint2D(cx - span * 0.48f, cy - tipLift)
+            pts[12] = HandPoint2D(cx - span * 0.12f, cy - tipLift * 1.12f)
+            pts[16] = HandPoint2D(cx + span * 0.20f, cy - tipLift * 1.02f)
+            pts[20] = HandPoint2D(cx + span * 0.48f, cy - tipLift * 0.85f)
+            return pts
+        }
+
+        // 1) Empty frame -> ZERO false hand lock!
+        val emptyRes = tracker.analyzeNeuralHandLandmarks(emptyList(), TrackingMode.AI_HAND_PALM)
+        assertEquals(DetectedGesture.NONE, emptyRes.gesture)
+        assertEquals(0f, emptyRes.confidence, 0.001f)
+
+        // 2) Open palm raised at (0.72, 0.44) -> locks cleanly with high ignition
+        var openRes = emptyRes
+        repeat(5) {
+            openRes = tracker.analyzeNeuralHandLandmarks(
+                listOf(makeHand(0.72f, 0.44f, span = 0.16f, fingersOpen = true)),
+                TrackingMode.AI_HAND_PALM
+            )
+        }
+        assertEquals(DetectedGesture.PALM_IGNITE, openRes.gesture)
+        assertTrue("Expected palm X near 0.72, got ${openRes.anchorX}", openRes.anchorX > 0.66f)
+        assertTrue("Expected strong open-palm ignition (> 0.95), got ${openRes.ignitionLevel}", openRes.ignitionLevel > 0.95f)
+
+        // 3) Closed fist -> cleanly switches to FIST_SMOLDER with lower ignition
+        var fistRes = openRes
+        repeat(6) {
+            fistRes = tracker.analyzeNeuralHandLandmarks(
+                listOf(makeHand(0.72f, 0.44f, span = 0.16f, fingersOpen = false)),
+                TrackingMode.AI_HAND_PALM
+            )
+        }
+        assertEquals(DetectedGesture.FIST_SMOLDER, fistRes.gesture)
+        assertTrue("Closed fist ignition (${fistRes.ignitionLevel}) must drop below open palm (${openRes.ignitionLevel})", fistRes.ignitionLevel < openRes.ignitionLevel - 0.30f)
+
+        // 4) Two hands -> TWO_HAND_SURGE centered between both palms
+        val twoRes = tracker.analyzeNeuralHandLandmarks(
+            listOf(
+                makeHand(0.25f, 0.50f, span = 0.14f, fingersOpen = true),
+                makeHand(0.75f, 0.50f, span = 0.14f, fingersOpen = true)
+            ),
+            TrackingMode.AI_TWO_HANDS
+        )
+        assertEquals(DetectedGesture.TWO_HAND_SURGE, twoRes.gesture)
+
+        // 5) Center-crop scale helper matches 3:4 camera inside tall 9:20 phone viewport
+        val (cx, cy) = SmartVisionTracker.computeCenterCropScale(480, 640, 1080, 2400)
+        assertEquals(0.60f, cx, 0.01f)
+        assertEquals(1.00f, cy, 0.01f)
     }
 }

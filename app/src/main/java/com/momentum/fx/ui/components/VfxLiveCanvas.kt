@@ -8,6 +8,8 @@ import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -178,11 +181,12 @@ fun LiveVfxViewport(
     var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val visionExecutor = remember { Executors.newSingleThreadExecutor() }
-    val visionTracker = remember { SmartVisionTracker() }
+    val visionTracker = remember(context) { SmartVisionTracker(context.applicationContext) }
 
     val aiEnabledState = androidx.compose.runtime.rememberUpdatedState(aiTrackingEnabled)
     val trackingModeState = androidx.compose.runtime.rememberUpdatedState(trackingMode)
     val onVisionTrackedState = androidx.compose.runtime.rememberUpdatedState(onVisionTracked)
+    val viewportSizeState = androidx.compose.runtime.rememberUpdatedState(viewportSize)
 
     val renderer = remember {
         LiveVfxRenderer { st ->
@@ -222,13 +226,14 @@ fun LiveVfxViewport(
         )
     }
 
-    // Bind CameraX Preview + ImageAnalysis (AI Vision) + VideoCapture into OpenGL SurfaceTexture
+    // Bind CameraX Preview + ImageAnalysis (MediaPipe 21-Keypoint Hands + ML Kit Matte) + VideoCapture into OpenGL SurfaceTexture
     DisposableEffect(enableCamera, useFrontCamera, surfaceTexture) {
         var providerRef: ProcessCameraProvider? = null
-        var previewSurface: Surface? = null
 
         if (enableCamera && surfaceTexture != null) {
             visionTracker.reset()
+            renderer.clearTrails()
+            renderer.clearPersonMask()
             val st = surfaceTexture!!
             val future = ProcessCameraProvider.getInstance(context)
             future.addListener({
@@ -237,12 +242,23 @@ fun LiveVfxViewport(
                     providerRef = provider
                     provider.unbindAll()
 
-                    val preview = Preview.Builder().build()
+                    val aspect16x9 = ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                        .build()
+
+                    val preview = Preview.Builder()
+                        .setResolutionSelector(aspect16x9)
+                        .build()
                     preview.setSurfaceProvider(cameraExecutor) { request ->
                         val res = request.resolution
                         st.setDefaultBufferSize(res.width, res.height)
+                        // Report portrait-oriented camera aspect to GL renderer for zero-stretch center-crop alignment
+                        val isPortraitView = viewportSizeState.value.height >= viewportSizeState.value.width
+                        val camRotW = if (isPortraitView) minOf(res.width, res.height) else maxOf(res.width, res.height)
+                        val camRotH = if (isPortraitView) maxOf(res.width, res.height) else minOf(res.width, res.height)
+                        renderer.updateCameraBufferSize(camRotW, camRotH)
+
                         val s = Surface(st)
-                        previewSurface = s
                         request.provideSurface(s, cameraExecutor) {
                             s.release()
                         }
@@ -250,15 +266,19 @@ fun LiveVfxViewport(
                     }
 
                     val imageAnalysis = ImageAnalysis.Builder()
+                        .setResolutionSelector(aspect16x9)
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                     imageAnalysis.setAnalyzer(visionExecutor) { imageProxy ->
                         try {
                             if (aiEnabledState.value) {
+                                val vp = viewportSizeState.value
                                 val result = visionTracker.analyzeImageProxy(
                                     image = imageProxy,
                                     mode = trackingModeState.value,
-                                    mirrorHorizontal = useFrontCamera
+                                    mirrorHorizontal = useFrontCamera,
+                                    viewportWidth = vp.width,
+                                    viewportHeight = vp.height
                                 )
                                 renderer.updatePersonMask(
                                     width = result.maskWidth,
@@ -304,8 +324,8 @@ fun LiveVfxViewport(
         }
 
         onDispose {
+            // Unbind lets CameraX cleanly fire provideSurface's release callback on the camera thread (fixes Front<->Back flip!)
             runCatching { providerRef?.unbindAll() }
-            runCatching { previewSurface?.release() }
         }
     }
 
@@ -347,6 +367,7 @@ fun LiveVfxViewport(
         } else if (!enableCamera && playbackVideoUri.isNullOrBlank()) {
             exoPlayerRef = null
             hasActiveVideoFrame = false
+            renderer.updateCameraBufferSize(0, 0)
         }
 
         onDispose {
@@ -453,6 +474,7 @@ fun ShootingGuideOverlay(
     accentColor: Color,
     anchorX: Float,
     anchorY: Float,
+    showTargetRing: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "guide")
@@ -467,7 +489,8 @@ fun ShootingGuideOverlay(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        if (showTargetRing) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
             val cx = size.width * anchorX
             val cy = size.height * anchorY
             val dash = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
@@ -557,18 +580,20 @@ fun ShootingGuideOverlay(
                 }
             }
         }
+        }
 
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 74.dp, start = 20.dp, end = 20.dp)
+                .statusBarsPadding()
+                .padding(top = 64.dp, start = 20.dp, end = 20.dp)
                 .background(Color(0xAA0B101D), RoundedCornerShape(999.dp))
-                .padding(horizontal = 14.dp, vertical = 7.dp)
+                .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
             Text(
                 text = instruction,
                 color = Color.White,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
             )
         }

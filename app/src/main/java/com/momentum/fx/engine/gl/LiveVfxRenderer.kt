@@ -8,6 +8,7 @@ import android.opengl.Matrix
 import android.os.SystemClock
 import com.momentum.fx.domain.hexToRgbFloats
 import com.momentum.fx.engine.ai.GyroPhysicsState
+import com.momentum.fx.engine.ai.SmartVisionTracker
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -59,6 +60,8 @@ class LiveVfxRenderer(
     private val paramsRef = AtomicReference(VfxRenderParams())
     private val gyroRef = AtomicReference(GyroPhysicsState())
     private val handPhysicsRef = AtomicReference(HandPhysicsState())
+    private val cameraSizeRef = AtomicReference(0 to 0)
+    private val clearTrailsPending = AtomicBoolean(false)
     private val frameAvailable = AtomicBoolean(false)
     private val pendingMaskRef = AtomicReference<PersonMaskFrame?>(null)
     private var hasUploadedMask = false
@@ -102,6 +105,7 @@ class LiveVfxRenderer(
     // Scene Program uniform locations
     private var locTexMatrix = -1
     private var locMirrorX = -1
+    private var locCamCropScale = -1
     private var locTexSampler = -1
     private var locPersonMask = -1
     private var locTrailTex = -1
@@ -169,6 +173,14 @@ class LiveVfxRenderer(
     fun resetPhysicsState() {
         gyroRef.set(GyroPhysicsState())
         handPhysicsRef.set(HandPhysicsState())
+    }
+
+    fun updateCameraBufferSize(rotatedWidth: Int, rotatedHeight: Int) {
+        cameraSizeRef.set(rotatedWidth to rotatedHeight)
+    }
+
+    fun clearTrails() {
+        clearTrailsPending.set(true)
     }
 
     fun updatePersonMask(width: Int, height: Int, bytes: ByteArray) {
@@ -313,6 +325,10 @@ class LiveVfxRenderer(
         val bB = bloomFboB
 
         if (multiPassReady && sceneTarget != null && tA != null && tB != null && bA != null && bB != null) {
+            if (clearTrailsPending.compareAndSet(true, false)) {
+                clearFbo(tA)
+                clearFbo(tB)
+            }
             // === PASS 1: Quarter-Res Ping-Pong Temporal Smoke & Ember Trail Advection ===
             val readTrail = if (trailPingIndex == 0) tA else tB
             val writeTrail = if (trailPingIndex == 0) tB else tA
@@ -441,8 +457,16 @@ class LiveVfxRenderer(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         GLES30.glUseProgram(sceneProgramId)
 
+        val (camW, camH) = cameraSizeRef.get()
+        val (cropX, cropY) = if (params.hasExternalVideo && camW > 0 && camH > 0) {
+            SmartVisionTracker.computeCenterCropScale(camW, camH, viewportWidth, viewportHeight)
+        } else {
+            1f to 1f
+        }
+
         GLES30.glUniformMatrix4fv(locTexMatrix, 1, false, texMatrix, 0)
         GLES30.glUniform1i(locMirrorX, if (params.mirrorHorizontal) 1 else 0)
+        GLES30.glUniform2f(locCamCropScale, cropX, cropY)
         GLES30.glUniform2f(locResolution, renderW.toFloat(), renderH.toFloat())
         GLES30.glUniform1f(locTime, elapsedSec)
         GLES30.glUniform1i(locHasVideo, if (params.hasExternalVideo) 1 else 0)
@@ -650,6 +674,7 @@ class LiveVfxRenderer(
         // Pass 2 Scene uniforms
         locTexMatrix = GLES30.glGetUniformLocation(sceneProgramId, "uTexMatrix")
         locMirrorX = GLES30.glGetUniformLocation(sceneProgramId, "uMirrorX")
+        locCamCropScale = GLES30.glGetUniformLocation(sceneProgramId, "uCamCropScale")
         locTexSampler = GLES30.glGetUniformLocation(sceneProgramId, "uTexSampler")
         locPersonMask = GLES30.glGetUniformLocation(sceneProgramId, "uPersonMask")
         locTrailTex = GLES30.glGetUniformLocation(sceneProgramId, "uTrailTex")

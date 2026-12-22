@@ -304,6 +304,7 @@ class MomentumViewModel(application: Application) : AndroidViewModel(application
     }
 
     private var lastGesturePulseMs = 0L
+    private var lastDetectedGesture = DetectedGesture.NONE
     @Volatile
     private var lastManualDragMs = 0L
 
@@ -315,10 +316,15 @@ class MomentumViewModel(application: Application) : AndroidViewModel(application
         // Yield gracefully to user touch drag for 3 seconds so AI never fights manual positioning
         val manualOverrideActive = (now - lastManualDragMs) < 3_000L
 
-        if (result.gestureImpulse > 0.65f && now - lastGesturePulseMs > 1_400L) {
+        // Fire ONE crisp haptic pulse ONLY on a fresh ignition transition (NONE/FIST -> PALM/2-HAND),
+        // never repeatedly vibrating every second while holding your hand steady!
+        val wasInactive = lastDetectedGesture == DetectedGesture.NONE || lastDetectedGesture == DetectedGesture.FIST_SMOLDER
+        val nowActive = result.gesture == DetectedGesture.PALM_IGNITE || result.gesture == DetectedGesture.TWO_HAND_SURGE
+        if (wasInactive && nowActive && result.confidence > 0.50f && now - lastGesturePulseMs > 4_000L) {
             lastGesturePulseMs = now
             haptics.pulseIgnite()
         }
+        lastDetectedGesture = result.gesture
 
         val targetLayerId = state.selectedLayerId ?: state.activeProject.vfxLayers.firstOrNull()?.id
         _uiState.update { cur ->

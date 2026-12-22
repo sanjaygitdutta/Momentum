@@ -28,7 +28,10 @@
 -keep class androidx.media3.transformer.** { *; }
 -keep class androidx.camera.camera2.** { *; }
 
-# Keep Google ML Kit bundled native vision wrappers safely under R8 Full Mode
+# Keep Google ML Kit & MediaPipe bundled native vision wrappers safely under R8 Full Mode
 -keep class com.google.mlkit.** { *; }
+-keep class com.google.mediapipe.** { *; }
 -dontwarn com.google.mlkit.**
+-dontwarn com.google.mediapipe.**
 -dontwarn com.google.android.gms.**
+-dontwarn javax.lang.model.**

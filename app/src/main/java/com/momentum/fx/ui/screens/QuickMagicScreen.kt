@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -248,14 +249,16 @@ fun QuickMagicScreen(
             cloneDuelMode = uiState.activeProject.cloneDuelMode
         )
 
-        // Real-Time On-Screen Beginner Shooting Guide
+        // Real-Time On-Screen Beginner Shooting Guide (auto-hides dashed ring once AI locks onto your real hand!)
         if (uiState.showShootingGuide) {
+            val aiHandLocked = hasCameraPerm && uiState.aiTrackingEnabled && uiState.detectedGesture != DetectedGesture.NONE
             ShootingGuideOverlay(
                 guideShape = uiState.selectedTemplate.guideShape,
                 instruction = uiState.selectedTemplate.guideInstruction,
                 accentColor = accent,
                 anchorX = activeLayer?.anchorX ?: 0.5f,
-                anchorY = activeLayer?.anchorY ?: 0.52f
+                anchorY = activeLayer?.anchorY ?: 0.52f,
+                showTargetRing = !aiHandLocked
             )
         }
 
@@ -363,25 +366,58 @@ fun QuickMagicScreen(
             }
         }
 
-        // Live AI Tracking Gesture Status Pill (when camera & AI vision active)
-        if (hasCameraPerm && uiState.aiTrackingEnabled && !isRecording) {
-            val locked = uiState.detectedGesture != DetectedGesture.NONE
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = if (locked) Color(0xCC0D2A1F) else Color(0xAA0C1324),
-                border = BorderStroke(1.dp, if (locked) MomentumColors.EmeraldGlow else MomentumColors.StrokeSubtle),
+        // Live AI Tracking Gesture Status Pill + Active Camera Lens Indicator (cleanly below top guide pill!)
+        if (hasCameraPerm && !isRecording) {
+            val locked = uiState.aiTrackingEnabled && uiState.detectedGesture != DetectedGesture.NONE
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 114.dp, end = 12.dp)
-                    .clickable { onPreviewSfx() }
+                    .statusBarsPadding()
+                    .padding(top = 104.dp, end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (locked) "AI: ${uiState.detectedGesture.label}" else "AI Vision: Ready",
-                    color = if (locked) MomentumColors.EmeraldGlow else MomentumColors.TextSecondary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xBB0C1324),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier.clickable { useFrontCamera = !useFrontCamera }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Cameraswitch,
+                            contentDescription = "Switch Front/Back Camera",
+                            tint = MomentumColors.NeonCyan,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (useFrontCamera) "Front" else "Rear",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (uiState.aiTrackingEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (locked) Color(0xCC0D2A1F) else Color(0xBB0C1324),
+                        border = BorderStroke(1.dp, if (locked) MomentumColors.EmeraldGlow else MomentumColors.StrokeSubtle),
+                        modifier = Modifier.clickable { onPreviewSfx() }
+                    ) {
+                        Text(
+                            text = if (locked) "AI: ${uiState.detectedGesture.label}" else "AI: Show Palm ✋",
+                            color = if (locked) MomentumColors.EmeraldGlow else MomentumColors.TextSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -470,7 +506,7 @@ fun QuickMagicScreen(
             }
         }
 
-        // Bottom Controls Stack (responsive clearance above Dock on phones or clean inset on Rail tablets)
+        // Bottom Controls Stack (properly cleared above Android 3-button / gesture nav + Floating Dock!)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -478,7 +514,8 @@ fun QuickMagicScreen(
                 .background(
                     Brush.verticalGradient(listOf(Color.Transparent, Color(0xDF05070D), Color(0xFC05070D)))
                 )
-                .padding(bottom = if (adaptive.useNavigationRail) 16.dp else 90.dp, top = 14.dp),
+                .navigationBarsPadding()
+                .padding(bottom = if (adaptive.useNavigationRail) 16.dp else 94.dp, top = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -637,13 +674,13 @@ fun QuickMagicScreen(
                 }
             }
 
-            // Main Action Bar: Import Gallery | Record Superpower | Customize FX (cleanly centered on tablets)
+            // Main Action Bar: Gallery | Flip Camera (Front/Rear) | Record Superpower | Tune FX
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
-                    .padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
@@ -652,21 +689,50 @@ fun QuickMagicScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(MomentumColors.SurfaceElevated),
+                            .background(MomentumColors.SurfaceElevated)
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.VideoLibrary, contentDescription = "Import Video", tint = Color.White)
+                        Icon(Icons.Rounded.VideoLibrary, contentDescription = "Import Video", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text("Gallery", color = MomentumColors.TextSecondary, fontSize = 11.sp)
+                    Text("Gallery", color = MomentumColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable { useFrontCamera = !useFrontCamera }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xCC132238))
+                            .border(1.2.dp, MomentumColors.NeonCyan.copy(alpha = 0.7f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Cameraswitch,
+                            contentDescription = "Switch Front and Back Camera",
+                            tint = MomentumColors.NeonCyan,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (useFrontCamera) "Rear Cam" else "Selfie Cam",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
 
                 // Glowing Superpower Record Button
                 Box(
                     modifier = Modifier
-                        .size(76.dp)
+                        .size(72.dp)
                         .clip(CircleShape)
                         .border(3.5.dp, accent, CircleShape)
                         .padding(6.dp)
@@ -676,11 +742,11 @@ fun QuickMagicScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     if (isRecording) {
-                        Icon(Icons.Rounded.Stop, contentDescription = "Stop Recording", tint = Color.White, modifier = Modifier.size(32.dp))
+                        Icon(Icons.Rounded.Stop, contentDescription = "Stop Recording", tint = Color.White, modifier = Modifier.size(30.dp))
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(22.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.9f))
                         )
@@ -693,19 +759,21 @@ fun QuickMagicScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(if (showTunePanel) accent else MomentumColors.SurfaceElevated),
+                            .background(if (showTunePanel) accent else MomentumColors.SurfaceElevated)
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Rounded.Tune,
                             contentDescription = "Customize FX",
-                            tint = if (showTunePanel) Color.Black else Color.White
+                            tint = if (showTunePanel) Color.Black else Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text("Tune FX", color = MomentumColors.TextSecondary, fontSize = 11.sp)
+                    Text("Tune FX", color = MomentumColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }

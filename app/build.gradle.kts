@@ -12,8 +12,13 @@ android {
         applicationId = "com.momentum.fx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
+
+        ndk {
+            // Real Android devices (ARM64 + ARMv7); omits ~56 MB of desktop emulator x86/x86_64 native libs
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -53,6 +58,11 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    androidResources {
+        // Memory-map bundled MediaPipe & TFLite models instantaneously without decompression RAM overhead
+        noCompress += listOf("task", "tflite", "lite")
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -89,9 +99,13 @@ dependencies {
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.ui)
 
-    // On-Device Neural Vision (Offline Selfie/Body Cutout + Face/Eye Landmarks)
+    // On-Device Neural Vision (Offline 21-Keypoint MediaPipe Hands + ML Kit Person Cutout + Face/Eye Landmarks)
     implementation(libs.mlkit.segmentation.selfie)
     implementation(libs.mlkit.face.detection)
+    implementation(libs.mediapipe.tasks.vision) {
+        // Strip compile-time AutoValue annotation processor accidentally pulled in by MediaPipe POM
+        exclude(group = "com.google.auto.value", module = "auto-value")
+    }
 
     implementation(libs.kotlinx.coroutines.android)
 
