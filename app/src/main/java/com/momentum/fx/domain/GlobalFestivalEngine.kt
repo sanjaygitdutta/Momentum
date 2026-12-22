@@ -348,8 +348,7 @@ object FestivalRadarEngine {
         countryIso: String,
         date: LocalDate = LocalDate.now()
     ): Boolean {
-        val meta = template.festivalMeta ?: return false
-        if (meta.isCountryColorDynamic) return true
+        if (template.festivalMeta == null) return false
         return matchesCountryOrRegion(template, countryIso) && isInActiveWindow(template, date)
     }
 

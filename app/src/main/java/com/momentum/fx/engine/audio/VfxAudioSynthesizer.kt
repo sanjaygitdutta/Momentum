@@ -169,6 +169,9 @@ class VfxAudioSynthesizer {
             val rng = Random(effectType.shaderId * 7919 + startSampleInLayer / 1024 + 42)
             var lp = 0f
             var lp2 = 0f
+            var lpSub = 0f
+            var crackleDecay = 0f
+            var crackleSign = 1f
             val totalF = totalLayerSamples.coerceAtLeast(1).toFloat()
 
             for (k in 0 until count) {
@@ -182,9 +185,37 @@ class VfxAudioSynthesizer {
                 val white = rng.nextFloat() * 2f - 1f
                 lp = lp * 0.88f + white * 0.12f
                 lp2 = lp2 * 0.96f + lp * 0.04f
+                lpSub = lpSub * 0.985f + lp2 * 0.015f
 
                 val raw = when (effectType) {
-                    VfxEffectType.PALM_FIREBALL, VfxEffectType.ARCANE_PORTAL -> {
+                    VfxEffectType.PALM_FIREBALL -> {
+                        // Layered Hollywood Fire Foley:
+                        // 1) Punchy gas-torch "FOOM" ignition pressure thump + rushing air burst
+                        val foomEnv = exp(-t * 5.8f)
+                        val foomBass = sin(2.0 * PI * (46.0 + 72.0 * exp(-t * 7.5)) * t).toFloat() * foomEnv * 0.78f
+                        val foomAir = (lp - lp2) * foomEnv * 2.1f
+
+                        // 2) Organic turbulent fluttering flame column rumble (multi-frequency draft flutter)
+                        val flutter = 0.68f +
+                            0.18f * sin(2.0 * PI * 3.8 * t).toFloat() +
+                            0.11f * sin(2.0 * PI * 7.3 * t + 1.1).toFloat() +
+                            0.07f * sin(2.0 * PI * 12.6 * t + 2.4).toFloat()
+                        val flameBody = (lpSub * 2.6f + (lp2 - lpSub) * 1.9f) * flutter
+
+                        // 3) Subtle convective high-frequency flame lick / oxygen rush
+                        val oxygenLick = (white - lp) * (0.14f + 0.08f * sin(2.0 * PI * 9.5 * t).toFloat())
+
+                        // 4) Realistic decaying micro ember-crackle snaps (~2.5ms natural pop envelope)
+                        if (rng.nextFloat() > 0.9968f) {
+                            crackleDecay = 0.55f + rng.nextFloat() * 0.45f
+                            crackleSign = if (rng.nextBoolean()) 1f else -1f
+                        }
+                        val snap = crackleDecay * crackleSign * (0.45f + 0.55f * white)
+                        crackleDecay *= 0.945f
+
+                        (foomBass + foomAir + flameBody + oxygenLick + snap * 0.62f) * 0.76f
+                    }
+                    VfxEffectType.ARCANE_PORTAL -> {
                         val roar = lp2 * 2.2f
                         val crackle = if (rng.nextFloat() > 0.992f) white * 0.9f else 0f
                         val ignition = sin(2.0 * PI * (75.0 + 45.0 * exp(-t * 3.0)) * t).toFloat() * exp(-t * 2.5f) * 0.55f

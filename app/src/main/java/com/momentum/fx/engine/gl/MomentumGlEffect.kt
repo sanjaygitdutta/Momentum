@@ -72,6 +72,10 @@ private class MomentumGlShaderProgram(
     private var locHasMask = -1
     private var locSplitPos = -1
     private var locLayerCount = -1
+    private var locGravity = -1
+    private var locWorldShift = -1
+    private var locHandVel = -1
+    private var locIgnition = -1
     private val locEffectType = IntArray(VfxShaderSource.MAX_LAYERS)
     private val locAnchor = IntArray(VfxShaderSource.MAX_LAYERS)
     private val locTransform = IntArray(VfxShaderSource.MAX_LAYERS)
@@ -104,6 +108,10 @@ private class MomentumGlShaderProgram(
         locHasMask = GLES30.glGetUniformLocation(programId, "uHasMask")
         locSplitPos = GLES30.glGetUniformLocation(programId, "uSplitPos")
         locLayerCount = GLES30.glGetUniformLocation(programId, "uLayerCount")
+        locGravity = GLES30.glGetUniformLocation(programId, "uGravity")
+        locWorldShift = GLES30.glGetUniformLocation(programId, "uWorldShift")
+        locHandVel = GLES30.glGetUniformLocation(programId, "uHandVel")
+        locIgnition = GLES30.glGetUniformLocation(programId, "uIgnition")
 
         for (i in 0 until VfxShaderSource.MAX_LAYERS) {
             locEffectType[i] = GLES30.glGetUniformLocation(programId, "uEffectType[$i]")
@@ -132,6 +140,19 @@ private class MomentumGlShaderProgram(
             enabled = project.exportConfig.breakdownReelMode
         )
 
+        // Derive smooth keyframe velocity for primary layer so exported Fireball bends realistically along animated paths!
+        var exportVelX = 0f
+        var exportVelY = 0f
+        val primary = activeLayers.firstOrNull()
+        if (primary != null) {
+            val prevLayer = project.activeLayersAt((timeMs - 40L).coerceAtLeast(0L))
+                .firstOrNull { it.layerId == primary.layerId }
+            if (prevLayer != null) {
+                exportVelX = ((primary.anchorX - prevLayer.anchorX) / 0.04f).coerceIn(-1.8f, 1.8f)
+                exportVelY = ((primary.anchorY - prevLayer.anchorY) / 0.04f).coerceIn(-1.8f, 1.8f)
+            }
+        }
+
         GLES30.glUseProgram(programId)
         GLES30.glUniform2f(locResolution, outputWidth.toFloat(), outputHeight.toFloat())
         GLES30.glUniform1f(locTime, timeSec)
@@ -142,6 +163,10 @@ private class MomentumGlShaderProgram(
         GLES30.glUniform1i(locCloneDuel, if (project.cloneDuelMode) 1 else 0)
         GLES30.glUniform1i(locHasMask, 0)
         GLES30.glUniform1f(locSplitPos, splitPos)
+        GLES30.glUniform2f(locGravity, 0f, 1f)
+        GLES30.glUniform2f(locWorldShift, 0f, 0f)
+        GLES30.glUniform2f(locHandVel, exportVelX, exportVelY)
+        GLES30.glUniform1f(locIgnition, 1.0f)
         GLES30.glUniform1i(locLayerCount, activeLayers.size)
 
         for (i in activeLayers.indices) {

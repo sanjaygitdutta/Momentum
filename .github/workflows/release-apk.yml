@@ -68,12 +68,11 @@ jobs:
             Download **`${{ steps.apk.outputs.apk_name }}`** below to install directly on any Android 8.0+ phone, foldable, or tablet.
 
             ### Highlights
-            - **203 Live 60fps GPU VFX** across **10 Categories** (Superpowers, 36 Superhero Powers, 63 Global Festivals across 195 countries, Disasters, Horror, Sci-Fi & more)
-            - **37 Procedural OpenGL ES 3.00 Shaders** + **37 Procedural SFX Engines**
-            - **195-Country Celebration Radar** (zero location permission required)
-            - **AI Palm/Eye Vision Tracking**, MotionMatch™ cues, Ghost Frame cuts, Clone Duel & Voice Changer
-            - **Responsive UI** for compact phones, foldables, landscape & tablets (auto Navigation Rail & split-screen Director Studio)
-            - **R8 Full Mode Shrunk (~3.6 MB APK, single DEX ~5.1 MB)** — Google Play 2027 compliant
+            - **Offline On-Device Hollywood Realism Engine**: Bundled ML Kit Neural Selfie Segmentation + Face/Eye Tracking (with Face-Box Exclusion), Hardware 3D Gyroscope Real-Gravity Physics, and 4-Pass OpenGL ES 3.00 FBO Cinema Pipeline (Temporal Smoke/Ember Trails, Dual-Pass Optical Bloom, ACES Filmic Tone Mapping & CMOS Grain)
+            - **Ultra-Realistic #1 Inferno Palm Fireball**: Curl-noise fluid flames, physical 900K–6500K blackbody core, Beer-Lambert opaque dark soot smoke, convective heat-haze background refraction, 3D Sobel directional hand/face relighting, closed-fist smolder physics & layered Fire Foley SFX
+            - **Photorealistic Full-Bleed Welcome & Cinema Dashboard**: Redesigned 4:5 poster-grade VFX cards & hero showcase
+            - **203 Live 60fps GPU VFX** across **10 Categories** (**44 Free / 159 Pro**, including 36 Superhero Powers & 63 Global Festivals across 195 countries)
+            - **R8 Full Mode Shrunk (single DEX ~6.2 MB)** — Google Play 2027 compliant
           files: |
             ${{ steps.apk.outputs.apk_name }}
             store_assets/play_store_icon_512.png

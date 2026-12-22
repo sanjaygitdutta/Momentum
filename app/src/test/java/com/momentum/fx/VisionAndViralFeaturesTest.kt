@@ -3,6 +3,7 @@ package com.momentum.fx
 import com.momentum.fx.domain.TrackingMode
 import com.momentum.fx.domain.VoiceFxPreset
 import com.momentum.fx.engine.ai.DetectedGesture
+import com.momentum.fx.engine.ai.GyroWorldTracker
 import com.momentum.fx.engine.ai.SmartVisionTracker
 import com.momentum.fx.engine.audio.MomentumVoiceAudioProcessor
 import com.momentum.fx.engine.gl.MomentumGlEffect
@@ -129,9 +130,114 @@ class VisionAndViralFeaturesTest {
         assertTrue(liveShader.contains("Military Drone FLIR Thermal"))
         assertTrue(liveShader.contains("Anime Impact Frame"))
 
-        // Export shader uses single sampler2D uTexSampler without unbound uPersonMask sampler
+        // Export shader uses single sampler2D uTexSampler without unbound uPersonMask or uTrailTex samplers
         val exportShader = VfxShaderSource.buildFragmentShader(useExternalOes = false)
         assertTrue(exportShader.contains("uniform sampler2D uTexSampler"))
         assertTrue(!exportShader.contains("uniform sampler2D uPersonMask"))
+        assertTrue(!exportShader.contains("uniform sampler2D uTrailTex"))
+    }
+
+    @Test
+    fun `gyro world tracker maps phone tilt angles to accurate upward gravity vectors`() {
+        val (gx0, gy0) = GyroWorldTracker.gravityFromRollRadians(0f)
+        assertEquals(0f, gx0, 0.001f)
+        assertEquals(1f, gy0, 0.001f)
+
+        val (gx90, gy90) = GyroWorldTracker.gravityFromRollRadians((PI / 2.0).toFloat())
+        assertEquals(1f, gx90, 0.001f)
+        assertEquals(0f, gy90, 0.001f)
+
+        val (gx180, gy180) = GyroWorldTracker.gravityFromRollRadians(PI.toFloat())
+        assertEquals(0f, gx180, 0.001f)
+        assertEquals(-1f, gy180, 0.001f)
+    }
+
+    @Test
+    fun `palm tracker excludes neural face box, tracks hand velocity, and distinguishes fist smolder`() {
+        val tracker = SmartVisionTracker()
+        val w = SmartVisionTracker.GRID_W
+        val h = SmartVisionTracker.GRID_H
+
+        val bgY = FloatArray(w * h) { 28f }
+        val bgU = FloatArray(w * h) { 128f }
+        val bgV = FloatArray(w * h) { 128f }
+        tracker.analyzeDownsampledYuv(bgY, bgU, bgV, w, h, TrackingMode.AI_HAND_PALM)
+
+        // Frame with BOTH a large face in upper-center AND a moving palm on the right side
+        fun buildFrame(palmCenterX: Int, palmHalfSize: Int): Triple<FloatArray, FloatArray, FloatArray> {
+            val y = bgY.copyOf()
+            val u = bgU.copyOf()
+            val v = bgV.copyOf()
+            // Large skin face box (x: 20..42, y: 6..24 -> norm 0.31..0.66, 0.12..0.50)
+            for (gy in 6..24) {
+                for (gx in 20..42) {
+                    val idx = gy * w + gx
+                    y[idx] = 185f; u[idx] = 104f; v[idx] = 152f
+                }
+            }
+            // Raised palm cluster at right
+            for (gy in (30 - palmHalfSize)..(30 + palmHalfSize)) {
+                for (gx in (palmCenterX - palmHalfSize)..(palmCenterX + palmHalfSize)) {
+                    if (gx in 0 until w && gy in 0 until h) {
+                        val idx = gy * w + gx
+                        y[idx] = 180f; u[idx] = 104f; v[idx] = 154f
+                    }
+                }
+            }
+            return Triple(y, u, v)
+        }
+
+        // Sweep open palm to the right across frames while excluding the face box
+        var lastResult = tracker.analyzeDownsampledYuv(bgY, bgU, bgV, w, h, TrackingMode.AI_HAND_PALM)
+        for (px in listOf(48, 51, 54, 56, 58)) {
+            val (y, u, v) = buildFrame(palmCenterX = px, palmHalfSize = 6)
+            lastResult = tracker.analyzeDownsampledYuv(
+                yGrid = y, uGrid = u, vGrid = v, width = w, height = h,
+                mode = TrackingMode.AI_HAND_PALM,
+                faceExcludeLeft = 0.30f, faceExcludeTop = 0.10f,
+                faceExcludeRight = 0.67f, faceExcludeBottom = 0.52f
+            )
+        }
+
+        assertTrue("Palm lock must ignore excluded face box & track right palm (> 0.70), got ${lastResult.anchorX}", lastResult.anchorX > 0.70f)
+        assertTrue("Rightward palm motion must produce positive velocityX (> 0.15), got ${lastResult.velocityX}", lastResult.velocityX > 0.15f)
+        assertEquals(DetectedGesture.PALM_IGNITE, lastResult.gesture)
+        val openIgnition = lastResult.ignitionLevel
+
+        // Now close palm into a small stationary fist -> should transition to FIST_SMOLDER with lower ignition
+        repeat(6) {
+            val (y, u, v) = buildFrame(palmCenterX = 56, palmHalfSize = 2)
+            lastResult = tracker.analyzeDownsampledYuv(
+                yGrid = y, uGrid = u, vGrid = v, width = w, height = h,
+                mode = TrackingMode.AI_HAND_PALM,
+                faceExcludeLeft = 0.30f, faceExcludeTop = 0.10f,
+                faceExcludeRight = 0.67f, faceExcludeBottom = 0.52f
+            )
+        }
+        assertEquals(DetectedGesture.FIST_SMOLDER, lastResult.gesture)
+        assertTrue("Closed fist ignition (${lastResult.ignitionLevel}) should drop below open palm ($openIgnition)", lastResult.ignitionLevel < openIgnition)
+    }
+
+    @Test
+    fun `hollywood realism multi-pass fbo shaders and physical fireball math compile cleanly`() {
+        val live = VfxShaderSource.buildFragmentShader(useExternalOes = true)
+        val export = VfxShaderSource.buildFragmentShader(useExternalOes = false)
+
+        assertTrue(live.contains("vec2 curlNoise"))
+        assertTrue(live.contains("vec3 blackbodyFire"))
+        assertTrue(live.contains("FireballSample fxPalmFireballPhysical"))
+        assertTrue(live.contains("uniform sampler2D uTrailTex"))
+        assertTrue(live.contains("uniform vec2 uGravity"))
+        assertTrue(live.contains("uniform vec2 uHandVel"))
+        assertTrue(live.contains("uniform float uIgnition"))
+        assertTrue(live.contains("screenDeltaToTexDelta"))
+
+        assertTrue(export.contains("FireballSample fxPalmFireballPhysical"))
+        assertTrue(export.contains("exportAces"))
+
+        assertTrue(VfxShaderSource.VERTEX_SHADER_POST.contains("out vec2 vFboUv"))
+        assertTrue(VfxShaderSource.FRAGMENT_SHADER_TRAIL.contains("uniform sampler2D uPrevTrailTex"))
+        assertTrue(VfxShaderSource.FRAGMENT_SHADER_BLOOM.contains("extractBloom"))
+        assertTrue(VfxShaderSource.FRAGMENT_SHADER_COMPOSITE.contains("acesFilmic"))
     }
 }

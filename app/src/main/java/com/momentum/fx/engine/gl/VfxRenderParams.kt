@@ -13,5 +13,12 @@ data class VfxRenderParams(
     val splitPosition: Float = 1.0f, // 1.0 = full VFX, 0.5 = 50/50 Before/After split
     val hasExternalVideo: Boolean = false,
     val mirrorHorizontal: Boolean = false,
-    val timeSec: Float = 0f
+    val timeSec: Float = 0f,
+    val gravityX: Float = 0f,
+    val gravityY: Float = 1f,
+    val worldShiftX: Float = 0f,
+    val worldShiftY: Float = 0f,
+    val handVelocityX: Float = 0f,
+    val handVelocityY: Float = 0f,
+    val ignitionLevel: Float = 1f
 )

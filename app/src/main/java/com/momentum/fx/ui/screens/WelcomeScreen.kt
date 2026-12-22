@@ -1,5 +1,7 @@
 package com.momentum.fx.ui.screens
 
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -7,7 +9,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,9 +20,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,80 +44,78 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.momentum.fx.R
 import com.momentum.fx.domain.VfxCatalog
-import com.momentum.fx.ui.components.CinematicAmbientBackdrop
-import com.momentum.fx.ui.components.GlassCard
-import com.momentum.fx.ui.components.GlowPillBadge
 import com.momentum.fx.ui.components.MomentumBrandMark
 import com.momentum.fx.ui.components.NeonGradientButton
-import com.momentum.fx.ui.components.ResponsiveCenterContainer
 import com.momentum.fx.ui.components.rememberAdaptiveLayoutSpec
 import com.momentum.fx.ui.theme.MomentumColors
 import com.momentum.fx.ui.theme.MomentumTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.sin
 
-private data class WelcomeSlide(
+private data class WelcomeCinemaSlide(
+    @DrawableRes val posterRes: Int,
     val eyebrow: String,
     val title: String,
     val subtitle: String,
     val accent: Color,
     val secondary: Color,
-    val highlights: List<String>
+    val chips: List<String>
 )
 
-private fun buildWelcomeSlides(): List<WelcomeSlide> {
+private fun buildCinemaSlides(): List<WelcomeCinemaSlide> {
     val totalFx = VfxCatalog.templates.size
     val freeFx = VfxCatalog.templates.count { !it.isPro }
     return listOf(
-        WelcomeSlide(
-            eyebrow = "$totalFx LIVE GPU EFFECTS • 10 GENRES",
-            title = "Superheroes, Festivals\n& Movie Magic",
-            subtitle = "Fire repulsors, snap into cosmic dust, shoot webs, unleash fire & lightning, or celebrate 63 global festivals across 195 countries — live at 60fps.",
+        WelcomeCinemaSlide(
+            posterRes = R.drawable.welcome_poster_superpowers,
+            eyebrow = "$totalFx+ HOLLYWOOD VFX • 60FPS GPU",
+            title = "Control Fire.\nCommand Lightning.",
+            subtitle = "Real-time movie superpowers, AI hand tracking & cinema sound effects right on your camera.",
             accent = MomentumColors.SolarOrange,
-            secondary = MomentumColors.ArcaneGold,
-            highlights = listOf("$freeFx+ FX Free Forever", "36 Superhero Powers", "195 Country Festivals", "Daily Free FX")
-        ),
-        WelcomeSlide(
-            eyebrow = "AI VISION + MOTIONMATCH™",
-            title = "Effects That Move\nWith Your Hands",
-            subtitle = "On-device AI locks superpowers onto your palm & eyes, puts portals behind your body, and directs every stunt with live reaction cues.",
-            accent = MomentumColors.NeonCyan,
-            secondary = MomentumColors.EmeraldGlow,
-            highlights = listOf("AI Palm & Eye Lock", "Behind-You Depth", "Ghost Frame Cuts", "Clone Duel")
-        ),
-        WelcomeSlide(
-            eyebrow = "DIRECTOR STUDIO • UP TO 5 MIN",
-            title = "Edit Full Movies.\nSave Straight to Gallery.",
-            subtitle = "Import long clips, merge, cut, slow-mo, stack 12 VFX layers, add Voice Changer & Movie Prop HUDs — then save cleanly straight to Phone Gallery.",
-            accent = MomentumColors.PlasmaViolet,
             secondary = MomentumColors.NeonCyan,
-            highlights = listOf("Merge, Cut & Slow-Mo", "Voice Changer FX", "Before → After Reel", "Safe 1080p Save")
+            chips = listOf("$freeFx+ Free Forever", "AI Palm & Eye Lock", "Direct Gallery Save")
+        ),
+        WelcomeCinemaSlide(
+            posterRes = R.drawable.welcome_poster_superheroes,
+            eyebrow = "36 SUPERHERO POWERS • AI DEPTH",
+            title = "Open Portals.\nBecome The Hero.",
+            subtitle = "Fire palm repulsors, shoot bio-webs, snap into cosmic dust & place portals right behind your body.",
+            accent = MomentumColors.NeonCyan,
+            secondary = MomentumColors.ArcaneGold,
+            chips = listOf("Repulsors & Portals", "Cosmic Dust Snap", "Clone Duel Mode")
+        ),
+        WelcomeCinemaSlide(
+            posterRes = R.drawable.welcome_poster_festivals,
+            eyebrow = "63 WORLD FESTIVALS • 195 NATIONS",
+            title = "Celebrate Every\nMoment in Cinema HD.",
+            subtitle = "Diwali fireworks, Holi color bursts, Eid starlight, Christmas & a 5-min multi-clip Director Studio.",
+            accent = MomentumColors.ArcaneGold,
+            secondary = Color(0xFFFF2E93),
+            chips = listOf("195 Country Colors", "5-Min Movie Editor", "Before → After Reel")
         )
     )
 }
@@ -124,457 +126,545 @@ fun WelcomeScreen(
     onGetStarted: () -> Unit,
     onImportDirectly: () -> Unit
 ) {
-    val slides = buildWelcomeSlides()
+    val slides = buildCinemaSlides()
     val pagerState = rememberPagerState(pageCount = { slides.size })
     val scope = rememberCoroutineScope()
     val currentSlide = slides[pagerState.currentPage]
     val adaptive = rememberAdaptiveLayoutSpec()
-    val isLastPage = pagerState.currentPage == slides.lastIndex
 
-    CinematicAmbientBackdrop(accentColor = currentSlide.accent) {
-        ResponsiveCenterContainer(maxWidth = 1080.dp) {
+    // Gentle cinematic auto-showcase across slides every 5.5s when user isn't dragging
+    LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
+        if (!pagerState.isScrollInProgress) {
+            delay(5_500L)
+            val next = (pagerState.currentPage + 1) % slides.size
+            pagerState.animateScrollToPage(next)
+        }
+    }
+
+    // Subtle slow Ken Burns cinema zoom + live floating embers
+    val infinite = rememberInfiniteTransition(label = "welcome_cinema")
+    val kenBurnsScale by infinite.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.075f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 7_500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ken_burns"
+    )
+    val emberPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "embers"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF04060C))
+    ) {
+        if (adaptive.useSideBySideStudio) {
+            // =================================================================
+            // TABLETS, FOLDABLES & LANDSCAPE: Full-bleed dark cinema stage with
+            // tall 9:16 movie poster on the left + editorial hero panel on right
+            // =================================================================
+            Image(
+                painter = painterResource(id = currentSlide.posterRes),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.22f,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xBB04060D), Color(0xEA050812), Color(0xF604060C))
+                        )
+                    )
+            )
+            FloatingCinemaEmbers(
+                phase = emberPhase,
+                primary = currentSlide.accent,
+                secondary = currentSlide.secondary,
+                modifier = Modifier.fillMaxSize()
+            )
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = adaptive.horizontalPadding, vertical = if (adaptive.isSmallPhone) 10.dp else 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(horizontal = adaptive.horizontalPadding, vertical = 14.dp)
             ) {
-                // Top Brand & Skip Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        MomentumBrandMark(size = if (adaptive.isSmallPhone) 34.dp else 38.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "MOMENTUM FX",
-                                color = Color.White,
-                                fontSize = if (adaptive.isSmallPhone) 14.sp else 16.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 1.4.sp
-                            )
-                            Text(
-                                text = "Hollywood GPU Studio",
-                                color = MomentumColors.TextMuted,
-                                fontSize = 10.sp
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MomentumColors.SurfaceGlass.copy(alpha = 0.8f),
-                        modifier = Modifier.clickable { onGetStarted() }
-                    ) {
-                        Text(
-                            text = "Skip",
-                            color = MomentumColors.TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(if (adaptive.isSmallPhone) 8.dp else 14.dp))
-
-                // Responsive 3-Slide Showcase Pager (Split Cinema on Tablets/Landscape, Adaptive Vertical on Phones)
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                ) { page ->
-                    val slide = slides[page]
-                    if (adaptive.useSideBySideStudio) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(24.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            GlassCard(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(0.92f),
-                                cornerRadius = 28.dp,
-                                accentGlow = slide.accent,
-                                contentPadding = PaddingValues(0.dp)
-                            ) {
-                                WelcomeSlideIllustration(
-                                    pageIndex = page,
-                                    accent = slide.accent,
-                                    secondary = slide.secondary
-                                )
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .verticalScroll(rememberScrollState()),
-                                horizontalAlignment = Alignment.Start,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                GlowPillBadge(text = slide.eyebrow, color = slide.accent)
-                                Text(
-                                    text = slide.title,
-                                    style = MaterialTheme.typography.displaySmall,
-                                    fontSize = 30.sp,
-                                    lineHeight = 36.sp
-                                )
-                                Text(
-                                    text = slide.subtitle,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontSize = 14.sp,
-                                    lineHeight = 20.sp
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    slide.highlights.forEach { pill ->
-                                        WelcomeHighlightPill(text = pill, accent = slide.accent)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        val artHeight = (adaptive.heightDp * 0.30f).dp.coerceIn(168.dp, 272.dp)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            GlassCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(artHeight),
-                                cornerRadius = 26.dp,
-                                accentGlow = slide.accent,
-                                contentPadding = PaddingValues(0.dp)
-                            ) {
-                                WelcomeSlideIllustration(
-                                    pageIndex = page,
-                                    accent = slide.accent,
-                                    secondary = slide.secondary
-                                )
-                            }
-
-                            Spacer(Modifier.height(14.dp))
-
-                            GlowPillBadge(text = slide.eyebrow, color = slide.accent)
-
-                            Spacer(Modifier.height(8.dp))
-
-                            Text(
-                                text = slide.title,
-                                style = MaterialTheme.typography.displaySmall,
-                                fontSize = if (adaptive.isSmallPhone) 24.sp else 28.sp,
-                                lineHeight = if (adaptive.isSmallPhone) 29.sp else 34.sp,
-                                textAlign = TextAlign.Center
-                            )
-
-                            Spacer(Modifier.height(8.dp))
-
-                            Text(
-                                text = slide.subtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontSize = if (adaptive.isSmallPhone) 12.sp else 13.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 6.dp)
-                            )
-
-                            Spacer(Modifier.height(12.dp))
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                slide.highlights.forEach { pill ->
-                                    WelcomeHighlightPill(text = pill, accent = slide.accent)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(if (adaptive.isSmallPhone) 10.dp else 14.dp))
-
-                // Expanding Pill Page Indicators
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    repeat(slides.size) { idx ->
-                        val selected = pagerState.currentPage == idx
-                        val width by animateDpAsState(
-                            targetValue = if (selected) 28.dp else 8.dp,
-                            label = "dot_w"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .height(8.dp)
-                                .width(width)
-                                .clip(CircleShape)
-                                .background(
-                                    if (selected) currentSlide.accent else MomentumColors.StrokeSubtle
-                                )
-                                .clickable {
-                                    scope.launch { pagerState.animateScrollToPage(idx) }
-                                }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(if (adaptive.isSmallPhone) 12.dp else 16.dp))
-
-                // Primary Action CTA (centered clean max width on tablets!)
-                NeonGradientButton(
-                    text = if (isLastPage) "Start Creating Free" else "Continue",
-                    icon = if (isLastPage) Icons.Rounded.AutoAwesome else Icons.AutoMirrored.Rounded.ArrowForward,
-                    startColor = currentSlide.accent,
-                    endColor = if (isLastPage) MomentumColors.SolarOrange else currentSlide.secondary,
-                    contentColor = if (currentSlide.accent == MomentumColors.NeonCyan) Color.Black else Color.White,
-                    height = if (adaptive.isSmallPhone) 48.dp else 54.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 460.dp),
-                    onClick = {
-                        if (isLastPage) {
-                            onGetStarted()
-                        } else {
-                            scope.launch {
-                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
-                            }
-                        }
-                    }
+                WelcomeTopChrome(
+                    slideCount = slides.size,
+                    currentPage = pagerState.currentPage,
+                    accent = currentSlide.accent,
+                    onSelectPage = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
+                    onSkip = onGetStarted
                 )
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(14.dp))
 
-                // Direct Import Shortcut
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onImportDirectly() }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        Icons.Rounded.VideoLibrary,
-                        contentDescription = null,
-                        tint = MomentumColors.NeonCyan,
-                        modifier = Modifier.size(16.dp)
+                    // Swipeable 9:16 Hollywood Movie Poster Stage
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) { page ->
+                        val slide = slides[page]
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight(0.95f)
+                                    .aspectRatio(9f / 16f)
+                                    .clip(RoundedCornerShape(28.dp))
+                                    .border(
+                                        1.5.dp,
+                                        Brush.linearGradient(
+                                            listOf(slide.accent.copy(alpha = 0.85f), slide.secondary.copy(alpha = 0.65f))
+                                        ),
+                                        RoundedCornerShape(28.dp)
+                                    )
+                            ) {
+                                Image(
+                                    painter = painterResource(id = slide.posterRes),
+                                    contentDescription = slide.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = kenBurnsScale
+                                            scaleY = kenBurnsScale
+                                        }
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, Color.Transparent, Color(0xAA04060C))
+                                            )
+                                        )
+                                )
+                            }
+                        }
+                    }
+
+                    // Right Luxury Editorial Stage + Action Buttons
+                    Column(
+                        modifier = Modifier
+                            .weight(1.05f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        WelcomeSlideCopyAndActions(
+                            slide = currentSlide,
+                            slideCount = slides.size,
+                            currentPage = pagerState.currentPage,
+                            isSmallPhone = false,
+                            onSelectPage = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
+                            onGetStarted = onGetStarted,
+                            onImportDirectly = onImportDirectly
+                        )
+                    }
+                }
+            }
+        } else {
+            // =================================================================
+            // PHONES (PORTRAIT): 100% Full-Bleed Edge-to-Edge Cinema Poster Pager
+            // =================================================================
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val slide = slides[page]
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Image(
+                        painter = painterResource(id = slide.posterRes),
+                        contentDescription = slide.title,
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = kenBurnsScale
+                                scaleY = kenBurnsScale
+                            }
                     )
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        text = "Already have a clip? Import from Gallery →",
-                        color = MomentumColors.TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+
+                    // Subtle live glowing sparks drifting across the poster
+                    FloatingCinemaEmbers(
+                        phase = emberPhase,
+                        primary = slide.accent,
+                        secondary = slide.secondary,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Theatrical top & bottom contrast scrims (leaves subject face & VFX 100% crisp!)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.00f to Color(0xAA04060C),
+                                        0.18f to Color(0x1404060C),
+                                        0.48f to Color.Transparent,
+                                        0.64f to Color(0x8805070E),
+                                        0.80f to Color(0xEA05070E),
+                                        1.00f to Color(0xFF04060C)
+                                    )
+                                )
+                            )
                     )
                 }
+            }
+
+            // Floating Top Story Progress Bars + Brand Mark + Skip
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = adaptive.horizontalPadding, vertical = 10.dp)
+            ) {
+                WelcomeTopChrome(
+                    slideCount = slides.size,
+                    currentPage = pagerState.currentPage,
+                    accent = currentSlide.accent,
+                    onSelectPage = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
+                    onSkip = onGetStarted
+                )
+            }
+
+            // Floating Bottom Luxury Editorial Typography & Glowing CTA
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(
+                        horizontal = adaptive.horizontalPadding,
+                        vertical = if (adaptive.isSmallPhone) 12.dp else 18.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(if (adaptive.isSmallPhone) 9.dp else 12.dp)
+            ) {
+                WelcomeSlideCopyAndActions(
+                    slide = currentSlide,
+                    slideCount = slides.size,
+                    currentPage = pagerState.currentPage,
+                    isSmallPhone = adaptive.isSmallPhone,
+                    onSelectPage = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
+                    onGetStarted = onGetStarted,
+                    onImportDirectly = onImportDirectly
+                )
             }
         }
     }
 }
 
 @Composable
-private fun WelcomeHighlightPill(text: String, accent: Color) {
+private fun WelcomeTopChrome(
+    slideCount: Int,
+    currentPage: Int,
+    accent: Color,
+    onSelectPage: (Int) -> Unit,
+    onSkip: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Modern Instagram/Cinema Story Progress Bars
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            repeat(slideCount) { idx ->
+                val active = idx == currentPage
+                val passed = idx < currentPage
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(3.5.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                active -> accent
+                                passed -> Color.White.copy(alpha = 0.80f)
+                                else -> Color.White.copy(alpha = 0.24f)
+                            }
+                        )
+                        .clickable { onSelectPage(idx) }
+                )
+            }
+        }
+
+        // Brand Mark + Frosted Skip Button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0x99080C18),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 5.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MomentumBrandMark(size = 28.dp)
+                    Text(
+                        text = "MOMENTUM FX",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.4.sp
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0x88080C18),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                modifier = Modifier.clickable { onSkip() }
+            ) {
+                Text(
+                    text = "Skip",
+                    color = Color.White.copy(alpha = 0.90f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WelcomeSlideCopyAndActions(
+    slide: WelcomeCinemaSlide,
+    slideCount: Int,
+    currentPage: Int,
+    isSmallPhone: Boolean,
+    onSelectPage: (Int) -> Unit,
+    onGetStarted: () -> Unit,
+    onImportDirectly: () -> Unit
+) {
+    // Glowing Category Eyebrow Pill
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = MomentumColors.SurfaceElevated.copy(alpha = 0.85f),
-        modifier = Modifier.border(
-            1.dp,
-            accent.copy(alpha = 0.35f),
-            RoundedCornerShape(999.dp)
-        )
+        color = slide.accent.copy(alpha = 0.20f),
+        border = BorderStroke(1.dp, slide.accent.copy(alpha = 0.72f))
     ) {
         Text(
-            text = "✦ $text",
+            text = slide.eyebrow,
             color = Color.White,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.5.dp)
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.8.sp,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
         )
     }
-}
 
-@Composable
-private fun WelcomeSlideIllustration(
-    pageIndex: Int,
-    accent: Color,
-    secondary: Color
-) {
-    val transition = rememberInfiniteTransition(label = "welcome_art_$pageIndex")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(3600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "art_phase"
+    // Bold Movie-Poster Headline
+    Text(
+        text = slide.title,
+        color = Color.White,
+        fontSize = if (isSmallPhone) 28.sp else 34.sp,
+        lineHeight = if (isSmallPhone) 32.sp else 39.sp,
+        fontWeight = FontWeight.Black,
+        letterSpacing = (-0.5).sp
     )
 
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        val cx = w * 0.5f
-        val cy = h * 0.5f
-        val minDim = minOf(w, h)
-        val angle = phase * 360f
-        val pulse = 0.90f + 0.10f * sin(phase * 2f * PI.toFloat())
+    // Clean Concise Value Proposition
+    Text(
+        text = slide.subtitle,
+        color = Color.White.copy(alpha = 0.82f),
+        fontSize = if (isSmallPhone) 12.5.sp else 14.sp,
+        lineHeight = if (isSmallPhone) 18.sp else 20.sp,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis
+    )
 
-        drawRect(
-            brush = Brush.verticalGradient(
-                listOf(Color(0xFF10182E), Color(0xFF070B14))
+    // Minimal Frosted Highlight Chips
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        slide.chips.forEach { label ->
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xAA0C1324),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+            ) {
+                Text(
+                    text = "✦ $label",
+                    color = Color.White.copy(alpha = 0.94f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+
+    Spacer(Modifier.height(2.dp))
+
+    // Primary Instant-Start Action Row (Zero friction: Start Creating Free right away + Next swipe arrow)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 480.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        NeonGradientButton(
+            text = "Start Creating Free",
+            icon = Icons.Rounded.AutoAwesome,
+            startColor = slide.accent,
+            endColor = slide.secondary,
+            contentColor = if (slide.accent == MomentumColors.NeonCyan || slide.accent == MomentumColors.ArcaneGold) Color.Black else Color.White,
+            height = if (isSmallPhone) 50.dp else 56.dp,
+            modifier = Modifier.weight(1f),
+            onClick = onGetStarted
+        )
+
+        if (currentPage < slideCount - 1) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xCC121A30),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                modifier = Modifier
+                    .size(if (isSmallPhone) 50.dp else 56.dp)
+                    .clickable { onSelectPage(currentPage + 1) }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Next Preview",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    // Bottom Row: Slide Dots + Direct Gallery Import Shortcut
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 480.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(slideCount) { idx ->
+                val selected = idx == currentPage
+                val dotW by animateDpAsState(targetValue = if (selected) 24.dp else 7.dp, label = "w_dot")
+                Box(
+                    modifier = Modifier
+                        .height(7.dp)
+                        .width(dotW)
+                        .clip(CircleShape)
+                        .background(if (selected) slide.accent else Color.White.copy(alpha = 0.30f))
+                        .clickable { onSelectPage(idx) }
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { onImportDirectly() }
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.VideoLibrary,
+                contentDescription = null,
+                tint = MomentumColors.NeonCyan,
+                modifier = Modifier.size(15.dp)
             )
-        )
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(accent.copy(alpha = 0.34f * pulse), Color.Transparent),
-                center = Offset(cx, cy),
-                radius = minDim * 0.65f
-            ),
-            radius = minDim * 0.65f,
-            center = Offset(cx, cy)
-        )
-
-        when (pageIndex) {
-            0 -> {
-                val r = minDim * 0.34f
-                drawCircle(secondary.copy(alpha = 0.7f), r, Offset(cx, cy), style = Stroke(3.5f))
-                rotate(angle, Offset(cx, cy)) {
-                    val half = r * 0.64f
-                    drawRect(
-                        color = accent.copy(alpha = 0.75f),
-                        topLeft = Offset(cx - half, cy - half),
-                        size = Size(half * 2f, half * 2f),
-                        style = Stroke(2.6f)
-                    )
-                }
-                rotate(-angle + 45f, Offset(cx, cy)) {
-                    val half = r * 0.64f
-                    drawRect(
-                        color = MomentumColors.NeonCyan.copy(alpha = 0.7f),
-                        topLeft = Offset(cx - half, cy - half),
-                        size = Size(half * 2f, half * 2f),
-                        style = Stroke(2.4f)
-                    )
-                }
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color.White, secondary, accent, Color.Transparent),
-                        center = Offset(cx, cy),
-                        radius = minDim * 0.24f * pulse
-                    ),
-                    radius = minDim * 0.24f * pulse,
-                    center = Offset(cx, cy)
-                )
-                for (i in 0 until 10) {
-                    val a = (i * 36f + angle * 1.4f) * (PI / 180.0)
-                    val orbR = r + sin(phase * 4f * PI.toFloat() + i) * 8f
-                    drawCircle(
-                        color = if (i % 2 == 0) Color.White else MomentumColors.NeonCyan,
-                        radius = if (i % 2 == 0) 4.5f else 3.2f,
-                        center = Offset(cx + (cos(a) * orbR).toFloat(), cy + (sin(a) * orbR).toFloat())
-                    )
-                }
-            }
-
-            1 -> {
-                val trackX = cx + sin(phase * 2f * PI.toFloat()) * w * 0.14f
-                val trackY = cy - h * 0.04f + cos(phase * 2f * PI.toFloat()) * h * 0.06f
-                val dash = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
-
-                val pad = 30f
-                val brk = 24f
-                val cCol = Color.White.copy(alpha = 0.45f)
-                drawLine(cCol, Offset(pad, pad), Offset(pad + brk, pad), 3f)
-                drawLine(cCol, Offset(pad, pad), Offset(pad, pad + brk), 3f)
-                drawLine(cCol, Offset(w - pad, pad), Offset(w - pad - brk, pad), 3f)
-                drawLine(cCol, Offset(w - pad, pad), Offset(w - pad, pad + brk), 3f)
-
-                drawCircle(accent.copy(alpha = 0.85f), minDim * 0.22f * pulse, Offset(trackX, trackY), style = Stroke(3.5f, pathEffect = dash))
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color.White, accent, Color.Transparent),
-                        center = Offset(trackX, trackY),
-                        radius = minDim * 0.16f
-                    ),
-                    radius = minDim * 0.16f,
-                    center = Offset(trackX, trackY)
-                )
-                val rad = minDim * 0.27f
-                drawLine(secondary, Offset(trackX - rad, trackY), Offset(trackX - rad + 16f, trackY), 3.5f, cap = StrokeCap.Round)
-                drawLine(secondary, Offset(trackX + rad - 16f, trackY), Offset(trackX + rad, trackY), 3.5f, cap = StrokeCap.Round)
-
-                val barW = w - pad * 2f
-                val barY = h - 36f
-                drawRoundRect(
-                    color = Color(0xFF1A2540),
-                    topLeft = Offset(pad, barY),
-                    size = Size(barW, 10f),
-                    cornerRadius = CornerRadius(10f, 10f)
-                )
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(listOf(accent, secondary, MomentumColors.SolarOrange)),
-                    topLeft = Offset(pad, barY),
-                    size = Size(barW * phase, 10f),
-                    cornerRadius = CornerRadius(10f, 10f)
-                )
-            }
-
-            else -> {
-                val pad = 26f
-                val previewH = h * 0.46f
-                drawRoundRect(
-                    color = Color(0xFF151E34),
-                    topLeft = Offset(pad, 22f),
-                    size = Size(w - pad * 2f, previewH),
-                    cornerRadius = CornerRadius(18f, 18f)
-                )
-                val wipeX = pad + (w - pad * 2f) * (0.25f + 0.55f * (0.5f + 0.5f * sin(phase * 2f * PI.toFloat())))
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(listOf(accent.copy(alpha = 0.55f), MomentumColors.SolarOrange.copy(alpha = 0.5f))),
-                    topLeft = Offset(pad, 22f),
-                    size = Size((wipeX - pad).coerceAtLeast(10f), previewH),
-                    cornerRadius = CornerRadius(18f, 18f)
-                )
-                drawLine(Color.White, Offset(wipeX, 22f), Offset(wipeX, 22f + previewH), 4f)
-
-                val trackY1 = 22f + previewH + 18f
-                val trackY2 = trackY1 + 24f
-                val trackY3 = trackY2 + 24f
-                val usableW = w - pad * 2f
-
-                drawRoundRect(Color(0xFF283A60), Offset(pad, trackY1), Size(usableW * 0.45f, 16f), CornerRadius(6f, 6f))
-                drawRoundRect(Color(0xFF344B7A), Offset(pad + usableW * 0.48f, trackY1), Size(usableW * 0.52f, 16f), CornerRadius(6f, 6f))
-                drawRoundRect(MomentumColors.SolarOrange.copy(alpha = 0.85f), Offset(pad + usableW * 0.08f, trackY2), Size(usableW * 0.65f, 14f), CornerRadius(6f, 6f))
-                drawRoundRect(MomentumColors.NeonCyan.copy(alpha = 0.85f), Offset(pad + usableW * 0.36f, trackY3), Size(usableW * 0.56f, 14f), CornerRadius(6f, 6f))
-
-                val headX = pad + usableW * phase
-                drawLine(Color.White, Offset(headX, trackY1 - 6f), Offset(headX, trackY3 + 20f), 3f)
-                drawCircle(Color.White, 5.5f, Offset(headX, trackY1 - 6f))
-            }
+            Text(
+                text = "Import Video →",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFF05070D, widthDp = 412, heightDp = 915)
+/**
+ * Lightweight 60fps atmospheric floating embers & golden starlight sparks drifting over the
+ * photorealistic movie posters so the Welcome Screen feels genuinely alive like a live trailer.
+ */
+@Composable
+private fun FloatingCinemaEmbers(
+    phase: Float,
+    primary: Color,
+    secondary: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        for (i in 0 until 22) {
+            val seedX = ((i * 47 + 13) % 94) / 100f + 0.03f
+            val speed = 0.65f + (i % 4) * 0.22f
+            val yNorm = 1.05f - ((phase * speed + i * 0.13f) % 1.15f)
+            val xSway = sin((phase * 2f * PI + i * 1.1).toDouble()).toFloat() * 0.032f
+            val px = (seedX + xSway).coerceIn(0.02f, 0.98f) * w
+            val py = yNorm * h
+            val alpha = (sin(yNorm.coerceIn(0f, 1f) * PI).toFloat() * 0.78f).coerceIn(0f, 0.85f)
+            val col = if (i % 3 == 0) Color.White else if (i % 2 == 0) primary else secondary
+            val radius = (1.8f + (i % 4) * 1.25f) * density
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(col.copy(alpha = alpha), Color.Transparent),
+                    center = Offset(px, py),
+                    radius = radius * 3.4f
+                ),
+                radius = radius * 3.4f,
+                center = Offset(px, py)
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = alpha * 0.9f),
+                radius = radius * 0.45f,
+                center = Offset(px, py)
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF04060C, widthDp = 412, heightDp = 915)
 @Composable
 fun WelcomeScreenPreview() {
     MomentumTheme {

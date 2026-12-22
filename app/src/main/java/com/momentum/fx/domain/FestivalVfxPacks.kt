@@ -89,7 +89,7 @@ object FestivalVfxPacks {
             name = "Golden Diya Palm Flame",
             tagline = "Warm sacred clay-lamp glow & shimmering golden sparkles rising from your palm",
             type = VfxEffectType.PALM_FIREBALL,
-            c1 = 0xFFFF9F1C, c2 = 0xFFFFEE93, pro = false,
+            c1 = 0xFFFF9F1C, c2 = 0xFFFFEE93, pro = true,
             festivalName = "Diwali / Tihar", region = FestivalRegion.SOUTH_ASIA,
             badge = "🪔 Diya", countries = setOf("IN", "NP", "LK", "MV"),
             months = setOf(10, 11), track = TrackingMode.AI_HAND_PALM, guide = GuideShape.PALM_RING, shake = 0.04f,
@@ -100,7 +100,7 @@ object FestivalVfxPacks {
             name = "Phuljhari Sparkler Wand",
             tagline = "Blazing Diwali sparkler painting golden ribbons across the night air",
             type = VfxEffectType.SPARKLER_WAND,
-            c1 = 0xFFFFC83D, c2 = 0xFFFF6B35, pro = false,
+            c1 = 0xFFFFC83D, c2 = 0xFFFF6B35, pro = true,
             festivalName = "Diwali / Deepavali", region = FestivalRegion.SOUTH_ASIA,
             badge = "✨ Phuljhari", countries = setOf("IN", "NP", "LK", "SG", "MY"),
             months = setOf(10, 11), track = TrackingMode.AI_HAND_PALM, guide = GuideShape.PALM_RING, shake = 0.06f
@@ -151,7 +151,7 @@ object FestivalVfxPacks {
             name = "Festive Marigold Shower",
             tagline = "Cascading orange & golden marigold petals drifting gracefully around you",
             type = VfxEffectType.CONFETTI_PETALS,
-            c1 = 0xFFFF7A18, c2 = 0xFFFFD60A, pro = false,
+            c1 = 0xFFFF7A18, c2 = 0xFFFFD60A, pro = true,
             festivalName = "Durga Puja / Dussehra / Ganesh", region = FestivalRegion.SOUTH_ASIA,
             badge = "🌼 Marigold", countries = setOf("IN", "NP", "BD", "LK"),
             months = setOf(8, 9, 10, 11), shake = 0.0f
@@ -227,7 +227,7 @@ object FestivalVfxPacks {
             name = "Lucky Gold Coin & Spark Shower",
             tagline = "Cascading prosperity gold coins & festive red sparks raining down",
             type = VfxEffectType.CONFETTI_PETALS,
-            c1 = 0xFFFFD60A, c2 = 0xFFFF2438, pro = false,
+            c1 = 0xFFFFD60A, c2 = 0xFFFF2438, pro = true,
             festivalName = "Lunar New Year", region = FestivalRegion.EAST_ASIA,
             badge = "🪙 Lucky Gold", countries = setOf("CN", "KR", "TW", "HK", "SG", "VN"),
             months = setOf(1, 2), shake = 0.0f
@@ -237,7 +237,7 @@ object FestivalVfxPacks {
             name = "Red Silk Sky Lanterns",
             tagline = "Hundreds of luminous crimson & amber silk lanterns ascending into night sky",
             type = VfxEffectType.FLOATING_LANTERNS,
-            c1 = 0xFFFF2E2E, c2 = 0xFFFFC83D, pro = false,
+            c1 = 0xFFFF2E2E, c2 = 0xFFFFC83D, pro = true,
             festivalName = "Lantern Festival", region = FestivalRegion.EAST_ASIA,
             badge = "🏮 Lanterns", countries = setOf("CN", "TW", "HK", "SG"),
             months = setOf(2, 3), shake = 0.0f
@@ -314,7 +314,7 @@ object FestivalVfxPacks {
             name = "Yi Peng Thousand Lanterns",
             tagline = "Magical golden Thai sky lanterns gently floating up into a starry night",
             type = VfxEffectType.FLOATING_LANTERNS,
-            c1 = 0xFFFF9F1C, c2 = 0xFFFFE5A3, pro = false, featured = true,
+            c1 = 0xFFFF9F1C, c2 = 0xFFFFE5A3, pro = true, featured = true,
             festivalName = "Loy Krathong / Yi Peng", region = FestivalRegion.SOUTHEAST_ASIA,
             badge = "🇹🇭 Yi Peng", countries = setOf("TH", "LA"),
             months = setOf(11), shake = 0.0f
@@ -324,7 +324,7 @@ object FestivalVfxPacks {
             name = "Tết Apricot & Peach Blossoms",
             tagline = "Festive Vietnamese golden mai & pink đào spring blossoms swirling down",
             type = VfxEffectType.CONFETTI_PETALS,
-            c1 = 0xFFFFD60A, c2 = 0xFFFF70A6, pro = false,
+            c1 = 0xFFFFD60A, c2 = 0xFFFF70A6, pro = true,
             festivalName = "Tết Nguyên Đán", region = FestivalRegion.SOUTHEAST_ASIA,
             badge = "🇻🇳 Tết", countries = setOf("VN"),
             months = setOf(1, 2), shake = 0.0f
@@ -334,7 +334,7 @@ object FestivalVfxPacks {
             name = "Emerald Ketupat Starlight",
             tagline = "Luminous emerald & gold crescent moon glow celebrating Lebaran & Hari Raya",
             type = VfxEffectType.CRESCENT_STARLIGHT,
-            c1 = 0xFF00D67D, c2 = 0xFFFFD666, pro = false,
+            c1 = 0xFF00D67D, c2 = 0xFFFFD666, pro = true,
             festivalName = "Lebaran / Hari Raya", region = FestivalRegion.SOUTHEAST_ASIA,
             badge = "🇮🇩 Lebaran", countries = setOf("ID", "MY", "BN", "SG"),
             months = setOf(3, 4, 5, 6), anchorY = 0.30f, shake = 0.0f
@@ -390,7 +390,7 @@ object FestivalVfxPacks {
             name = "Eid Mubarak Gold Fireworks",
             tagline = "Royal gold, emerald & sapphire celebratory sky fireworks for Eid nights",
             type = VfxEffectType.FESTIVAL_FIREWORKS,
-            c1 = 0xFFFFC83D, c2 = 0xFF00D67D, pro = false, featured = true,
+            c1 = 0xFFFFC83D, c2 = 0xFF00D67D, pro = true, featured = true,
             festivalName = "Eid al-Fitr / Eid al-Adha", region = FestivalRegion.MENA_CENTRAL_ASIA,
             badge = "✨ Eid", countries = setOf("SA", "AE", "EG", "TR", "MA", "DZ", "PK", "ID", "BD", "MY", "QA", "KW", "JO", "OM", "NG", "SN"),
             months = setOf(3, 4, 5, 6), shake = 0.20f
@@ -410,7 +410,7 @@ object FestivalVfxPacks {
             name = "Nowruz Spring Fire & Blossoms",
             tagline = "Radiant Chaharshanbe Suri emerald & golden spring rebirth glow",
             type = VfxEffectType.CONFETTI_PETALS,
-            c1 = 0xFF18D86A, c2 = 0xFFFFB703, pro = false,
+            c1 = 0xFF18D86A, c2 = 0xFFFFB703, pro = true,
             festivalName = "Nowruz (Spring Equinox)", region = FestivalRegion.MENA_CENTRAL_ASIA,
             badge = "🌿 Nowruz", countries = setOf("IR", "AZ", "KZ", "UZ", "AF", "TJ", "KG", "TM", "TR"),
             months = setOf(3), startMd = 3 to 15, endMd = 3 to 26, shake = 0.0f
@@ -420,7 +420,7 @@ object FestivalVfxPacks {
             name = "Hanukkah Blue & Gold Sparkler",
             tagline = "Luminous royal-blue & warm golden Festival of Lights sparkler trails",
             type = VfxEffectType.SPARKLER_WAND,
-            c1 = 0xFF2E86FF, c2 = 0xFFFFD666, pro = false,
+            c1 = 0xFF2E86FF, c2 = 0xFFFFD666, pro = true,
             festivalName = "Hanukkah", region = FestivalRegion.MENA_CENTRAL_ASIA,
             badge = "🕎 Hanukkah", countries = setOf("IL", "US", "CA", "GB", "FR"),
             months = setOf(11, 12), track = TrackingMode.AI_HAND_PALM, guide = GuideShape.PALM_RING, shake = 0.04f
@@ -446,7 +446,7 @@ object FestivalVfxPacks {
             name = "Afrobeats Neon Gold Carnival",
             tagline = "Explosive emerald, gold & electric magenta Detty December party bursts",
             type = VfxEffectType.COLOR_POWDER_BURST,
-            c1 = 0xFF00D67D, c2 = 0xFFFFC83D, pro = false, featured = true,
+            c1 = 0xFF00D67D, c2 = 0xFFFFC83D, pro = true, featured = true,
             festivalName = "Detty December / Calabar Carnival", region = FestivalRegion.AFRICA,
             badge = "🇳🇬 Carnival", countries = setOf("NG", "GH", "KE", "ZA", "SN", "CI", "CM"),
             months = setOf(12, 1), scale = 1.24f, shake = 0.18f
@@ -456,7 +456,7 @@ object FestivalVfxPacks {
             name = "Meskel Golden Bonfire & Daisies",
             tagline = "Warm ceremonial golden Demera bonfire sparks rising into the highlands night",
             type = VfxEffectType.PALM_FIREBALL,
-            c1 = 0xFFFFB703, c2 = 0xFFFF6A1A, pro = false,
+            c1 = 0xFFFFB703, c2 = 0xFFFF6A1A, pro = true,
             festivalName = "Meskel / Timkat", region = FestivalRegion.AFRICA,
             badge = "🇪🇹 Meskel", countries = setOf("ET", "ER"),
             months = setOf(1, 9), anchorY = 0.68f, scale = 1.28f
@@ -514,7 +514,7 @@ object FestivalVfxPacks {
             name = "Emerald Shamrock Burst",
             tagline = "Lucky Irish emerald clover confetti & sparkling pot-of-gold light shimmer",
             type = VfxEffectType.CONFETTI_PETALS,
-            c1 = 0xFF00E676, c2 = 0xFFFFD60A, pro = false,
+            c1 = 0xFF00E676, c2 = 0xFFFFD60A, pro = true,
             festivalName = "St. Patrick's Day", region = FestivalRegion.EUROPE,
             badge = "☘️ St. Paddy", countries = setOf("IE", "GB", "US", "CA", "AU"),
             months = setOf(3), startMd = 3 to 14, endMd = 3 to 18, shake = 0.0f
@@ -554,7 +554,7 @@ object FestivalVfxPacks {
             name = "Midnight Sun & Firefly Glow",
             tagline = "Golden Nordic Midsummer & Kupala twilight lanterns floating over summer nights",
             type = VfxEffectType.FLOATING_LANTERNS,
-            c1 = 0xFFFFD166, c2 = 0xFF72EFDD, pro = false,
+            c1 = 0xFFFFD166, c2 = 0xFF72EFDD, pro = true,
             festivalName = "Midsummer / Kupala Night", region = FestivalRegion.EUROPE,
             badge = "🇸🇪 Midsummer", countries = setOf("SE", "NO", "FI", "DK", "UA", "PL", "LV", "LT", "EE", "PT"),
             months = setOf(6), startMd = 6 to 18, endMd = 6 to 26, shake = 0.0f
@@ -612,7 +612,7 @@ object FestivalVfxPacks {
             name = "Cempasúchil Marigold & Candle Aura",
             tagline = "Vibrant Mexican Aztec marigold petals floating in warm glowing remembrance light",
             type = VfxEffectType.CONFETTI_PETALS,
-            c1 = 0xFFFF8800, c2 = 0xFFFF2E93, pro = false, featured = true,
+            c1 = 0xFFFF8800, c2 = 0xFFFF2E93, pro = true, featured = true,
             festivalName = "Día de los Muertos", region = FestivalRegion.NORTH_CENTRAL_AMERICA,
             badge = "🇲🇽 Muertos", countries = setOf("MX", "GT", "SV", "HN", "US"),
             months = setOf(10, 11), startMd = 10 to 28, endMd = 11 to 3, shake = 0.0f
@@ -689,7 +689,7 @@ object FestivalVfxPacks {
             name = "Matariki Nine Stars Aurora",
             tagline = "Shimmering Pacific emerald-violet Māori New Year aurora & 9 luminous stars",
             type = VfxEffectType.CRESCENT_STARLIGHT,
-            c1 = 0xFF00F5D4, c2 = 0xFF9B5DE5, pro = false,
+            c1 = 0xFF00F5D4, c2 = 0xFF9B5DE5, pro = true,
             festivalName = "Matariki (Māori New Year)", region = FestivalRegion.SOUTH_AMERICA_OCEANIA,
             badge = "🇳🇿 Matariki", countries = setOf("NZ"),
             months = setOf(6, 7), anchorY = 0.30f, shake = 0.0f
@@ -715,7 +715,7 @@ object FestivalVfxPacks {
             name = "Midnight Champagne Fireworks",
             tagline = "Dazzling gold & silver New Year's Eve countdown fireworks for all 195 nations",
             type = VfxEffectType.FESTIVAL_FIREWORKS,
-            c1 = 0xFFFFD666, c2 = 0xFFE8F1FF, pro = false, featured = true,
+            c1 = 0xFFFFD666, c2 = 0xFFE8F1FF, pro = true, featured = true,
             festivalName = "New Year's Eve", region = FestivalRegion.UNIVERSAL,
             badge = "🥂 New Year", countries = emptySet(),
             months = setOf(12, 1), startMd = 12 to 27, endMd = 1 to 3, shake = 0.22f,
@@ -730,7 +730,7 @@ object FestivalVfxPacks {
             name = "Rose Petal & Heart Glow",
             tagline = "Romantic crimson rose petals & dreamy golden wedding / Valentine bokeh",
             type = VfxEffectType.CONFETTI_PETALS,
-            c1 = 0xFFFF2454, c2 = 0xFFFF99C8, pro = false,
+            c1 = 0xFFFF2454, c2 = 0xFFFF99C8, pro = true,
             festivalName = "Valentine's & Weddings", region = FestivalRegion.UNIVERSAL,
             badge = "🌹 Romance", countries = emptySet(),
             months = setOf(2), startMd = 2 to 7, endMd = 2 to 15, shake = 0.0f
@@ -740,7 +740,7 @@ object FestivalVfxPacks {
             name = "Birthday Sparkler & Confetti Pop",
             tagline = "Joyful rainbow celebration confetti shower for birthdays & graduations",
             type = VfxEffectType.CONFETTI_PETALS,
-            c1 = 0xFFFF2E93, c2 = 0xFF00E5FF, pro = false,
+            c1 = 0xFFFF2E93, c2 = 0xFF00E5FF, pro = true,
             festivalName = "Birthday & Graduation", region = FestivalRegion.UNIVERSAL,
             badge = "🎂 Birthday", countries = emptySet(),
             months = emptySet(), shake = 0.0f
@@ -760,7 +760,7 @@ object FestivalVfxPacks {
             name = "Stadium Victory Confetti",
             tagline = "3D tumbling victory confetti in ANY of the 195 countries' colors for sports & pride",
             type = VfxEffectType.CONFETTI_PETALS,
-            c1 = 0xFF00E676, c2 = 0xFFFFD600, pro = false,
+            c1 = 0xFF00E676, c2 = 0xFFFFD600, pro = true,
             festivalName = "World Sports & National Pride", region = FestivalRegion.UNIVERSAL,
             badge = "🏆 Victory", countries = emptySet(),
             months = emptySet(), dynamicCountry = true, shake = 0.0f

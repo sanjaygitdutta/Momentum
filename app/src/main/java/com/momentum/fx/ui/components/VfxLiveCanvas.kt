@@ -75,6 +75,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.momentum.fx.domain.CameraHudMode
 import com.momentum.fx.domain.GuideShape
 import com.momentum.fx.domain.TrackingMode
+import com.momentum.fx.engine.ai.GyroWorldTracker
 import com.momentum.fx.engine.ai.SmartVisionTracker
 import com.momentum.fx.engine.ai.VisionTrackingResult
 import com.momentum.fx.engine.gl.LiveVfxRenderer
@@ -192,6 +193,22 @@ fun LiveVfxViewport(
     LaunchedEffect(aiTrackingEnabled) {
         if (!aiTrackingEnabled) {
             renderer.clearPersonMask()
+            renderer.updateHandPhysics(velocityX = 0f, velocityY = 0f, ignitionLevel = 1f)
+        }
+    }
+
+    // Hardware 3D Gyroscope + Earth Gravity IMU tracker (lock-free 100Hz pipe straight to GL thread)
+    DisposableEffect(enableCamera) {
+        val gyroTracker = if (enableCamera) {
+            GyroWorldTracker(context) { gyroState ->
+                renderer.updateGyroPhysics(gyroState)
+            }.also { it.start() }
+        } else {
+            renderer.resetPhysicsState()
+            null
+        }
+        onDispose {
+            gyroTracker?.stop()
         }
     }
 
@@ -247,6 +264,11 @@ fun LiveVfxViewport(
                                     width = result.maskWidth,
                                     height = result.maskHeight,
                                     bytes = result.personMaskBytes
+                                )
+                                renderer.updateHandPhysics(
+                                    velocityX = result.velocityX,
+                                    velocityY = result.velocityY,
+                                    ignitionLevel = result.ignitionLevel
                                 )
                                 onVisionTrackedState.value(result)
                             }
@@ -364,6 +386,7 @@ fun LiveVfxViewport(
                 glView.queueEvent { renderer.releaseGlResources() }
             }
             renderer.releaseSurfaceTexture()
+            visionTracker.close()
             cameraExecutor.shutdown()
             visionExecutor.shutdown()
         }

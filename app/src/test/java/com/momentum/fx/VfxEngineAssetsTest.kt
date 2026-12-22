@@ -39,10 +39,11 @@ class VfxEngineAssetsTest {
         val festivalEffects = VfxCatalog.getByCategory(VfxCategory.FESTIVALS)
         assertEquals("All 63 global festival VFX must remain untouched", 63, festivalEffects.size)
 
-        // Verify 36 dedicated Superhero Powers effects were added
+        // Verify 36 dedicated Superhero Powers effects were added (10 free, 26 pro)
         val superheroEffects = VfxCatalog.getByCategory(VfxCategory.SUPERHEROES)
         assertEquals("Expected 36 separate superhero VFX", 36, superheroEffects.size)
-        assertTrue("Superheroes should have >= 15 free effects", superheroEffects.count { !it.isPro } >= 15)
+        assertEquals("Superheroes should have exactly 10 free effects", 10, superheroEffects.count { !it.isPro })
+        assertEquals("Festivals should have exactly 10 free effects", 10, festivalEffects.count { !it.isPro })
 
         // Verify ALL 20 original flagship VFX IDs are 100% preserved (zero removed!)
         val original20Ids = listOf(
@@ -63,14 +64,18 @@ class VfxEngineAssetsTest {
             assertTrue("Missing aftermathCue for ${tpl.id}", tpl.motionMatch.aftermathCue.isNotBlank())
         }
 
-        // Exactly 10 core categories (8 superpower/movie + Festivals + Superheroes)
+        // Exactly 10 core categories: 3 free in each of categories 1-8, 10 free in Festivals, 10 free in Superheroes
         val coreCats = VfxCategory.coreCategories
         assertEquals(10, coreCats.size)
         coreCats.forEach { cat ->
             val inCat = VfxCatalog.getByCategory(cat)
             assertTrue("Category ${cat.label} should have >= 12 effects, found ${inCat.size}", inCat.size >= 12)
             val freeInCat = inCat.count { !it.isPro }
-            assertTrue("Category ${cat.label} should have >= 5 free effects, found $freeInCat", freeInCat >= 5)
+            val expectedFree = when (cat) {
+                VfxCategory.FESTIVALS, VfxCategory.SUPERHEROES -> 10
+                else -> 3
+            }
+            assertEquals("Category ${cat.label} free count mismatch", expectedFree, freeInCat)
         }
 
         // All 37 GPU shader engines (22 core + 7 festival + 8 superhero engines) are exercised
@@ -86,7 +91,7 @@ class VfxEngineAssetsTest {
         val heroMatches = VfxCatalog.searchTemplates("repulsor")
         assertTrue("Expected Repulsor superhero matches, found ${heroMatches.size}", heroMatches.size >= 2)
         val freeMatches = VfxCatalog.searchTemplates("", VfxCategory.ALL, freeOnly = true)
-        assertTrue("Expected at least 85 free effects, found ${freeMatches.size}", freeMatches.size >= 85)
+        assertEquals("Expected exactly 44 free effects total (8x3 + 10 + 10)", 44, freeMatches.size)
         assertTrue(freeMatches.all { !it.isPro })
 
         // Daily Free Effect rotates deterministically across days and unlocks a Pro effect

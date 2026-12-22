@@ -73,7 +73,7 @@ object SuperheroVfxPacks {
             name = "Chest Unibeam Overdrive",
             tagline = "Massive chest-mounted gold & cyan fusion reactor beam with lens flare",
             type = VfxEffectType.REPULSOR_BEAM,
-            c1 = 0xFF38E8FF, c2 = 0xFFFFD666, pro = false,
+            c1 = 0xFF38E8FF, c2 = 0xFFFFD666, pro = true,
             scale = 1.38f, anchorY = 0.56f, glow = 0.92f, shake = 0.42f,
             track = TrackingMode.MANUAL_PIN, guide = GuideShape.FULL_BODY_PORTAL,
             instruction = "Center the reactor on your chest, throw arms back & blast forward!"
@@ -191,7 +191,7 @@ object SuperheroVfxPacks {
             name = "Kinetic Panther Wave",
             tagline = "Stored ultraviolet kinetic energy bursting outward from crossed arms",
             type = VfxEffectType.ENERGY_BLAST,
-            c1 = 0xFFA239FF, c2 = 0xFFE0AAFF, pro = false,
+            c1 = 0xFFA239FF, c2 = 0xFFE0AAFF, pro = true,
             scale = 1.32f, glow = 0.88f, shake = 0.46f,
             track = TrackingMode.AI_TWO_HANDS, guide = GuideShape.TWO_HAND_ARC,
             instruction = "Cross arms over chest, then slam them open to unleash the violet kinetic blast!"
@@ -261,7 +261,7 @@ object SuperheroVfxPacks {
             name = "Crimson Chaos Hex Magic",
             tagline = "Swirling ruby-scarlet telekinetic hex energy dancing between your fingertips",
             type = VfxEffectType.PALM_FIREBALL,
-            c1 = 0xFFFF0A44, c2 = 0xFFFF5C8A, pro = false,
+            c1 = 0xFFFF0A44, c2 = 0xFFFF5C8A, pro = true,
             scale = 1.16f, glow = 0.86f, shake = 0.20f,
             instruction = "Curl your fingers gracefully in front of your chest to weave scarlet hex magic!"
         ),
@@ -291,7 +291,7 @@ object SuperheroVfxPacks {
             name = "Gamma Ground Smash",
             tagline = "Slam both fists downward to shatter the floor with glowing green gamma shockwaves",
             type = VfxEffectType.EARTHQUAKE_FISSURE,
-            c1 = 0xFF18FF6D, c2 = 0xFFB8FF4D, pro = false,
+            c1 = 0xFF18FF6D, c2 = 0xFFB8FF4D, pro = true,
             anchorY = 0.72f, scale = 1.34f, glow = 0.86f, shake = 0.78f,
             depth = DepthLayerMode.BEHIND_PERSON, track = TrackingMode.MANUAL_PIN, guide = GuideShape.GROUND_DECAL,
             instruction = "Leap or slam both fists downward — heavy camera quake triggers on impact!"
@@ -385,7 +385,7 @@ object SuperheroVfxPacks {
             name = "Solar Krypton Heat Vision",
             tagline = "Incandescent crimson-gold solar beams firing intensely from both eyes",
             type = VfxEffectType.LASER_EYES,
-            c1 = 0xFFFF2E1F, c2 = 0xFFFFD60A, pro = false,
+            c1 = 0xFFFF2E1F, c2 = 0xFFFFD60A, pro = true,
             anchorY = 0.36f, scale = 1.16f, glow = 0.90f, shake = 0.36f,
             track = TrackingMode.AI_FACE_EYES, guide = GuideShape.EYE_RETICLE
         ),

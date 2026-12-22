@@ -12,8 +12,8 @@ android {
         applicationId = "com.momentum.fx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -88,6 +88,10 @@ dependencies {
     implementation(libs.androidx.media3.effect)
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.ui)
+
+    // On-Device Neural Vision (Offline Selfie/Body Cutout + Face/Eye Landmarks)
+    implementation(libs.mlkit.segmentation.selfie)
+    implementation(libs.mlkit.face.detection)
 
     implementation(libs.kotlinx.coroutines.android)
 

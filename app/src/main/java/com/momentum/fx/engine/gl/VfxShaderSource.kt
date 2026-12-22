@@ -14,6 +14,8 @@ object VfxShaderSource {
 
     val VERTEX_SHADER_PREVIEW: String = """
         #version 300 es
+        precision highp float;
+        precision highp int;
         layout(location = 0) in vec2 aPosition;
         layout(location = 1) in vec2 aTexCoord;
         uniform mat4 uTexMatrix;
@@ -27,6 +29,274 @@ object VfxShaderSource {
             vec2 srcUv = uMirrorX == 1 ? vec2(1.0 - screenUv.x, screenUv.y) : screenUv;
             vec4 transformed = uTexMatrix * vec4(srcUv, 0.0, 1.0);
             vTexUv = transformed.xy;
+        }
+    """.trimIndent()
+
+    /**
+     * Fullscreen post-processing vertex shader shared across Pass 1 (Temporal Trails),
+     * Pass 3 (Dual-Pass Separable Optical Bloom), and Pass 4 (ACES Cinema Composite).
+     *  - vFboUv: standard OpenGL FBO texture coordinates (0,0 = bottom-left, 1,1 = top-right)
+     *  - vScreenUv: screen UV coordinates matching preview shader (0,0 = top-left, 1,1 = bottom-right)
+     */
+    val VERTEX_SHADER_POST: String = """
+        #version 300 es
+        precision highp float;
+        layout(location = 0) in vec2 aPosition;
+        layout(location = 1) in vec2 aTexCoord;
+        out vec2 vFboUv;
+        out vec2 vScreenUv;
+        void main() {
+            gl_Position = vec4(aPosition, 0.0, 1.0);
+            vFboUv = aPosition * 0.5 + 0.5;
+            vScreenUv = aTexCoord;
+        }
+    """.trimIndent()
+
+    /**
+     * Pass 1 — Quarter-Res Ping-Pong Temporal Physics Trail Advection Shader.
+     * Advects previous frame's glowing embers (RGB) and dark rising smoke ribbons (A)
+     * upward against real Earth gravity (-uGravity) + swirling curl-wind turbulence,
+     * and injects fresh hot sparks/soot whenever fire/plasma hands move across the frame!
+     */
+    val FRAGMENT_SHADER_TRAIL: String = """
+        #version 300 es
+        precision highp float;
+        precision highp int;
+
+        in vec2 vFboUv;
+        in vec2 vScreenUv;
+        out vec4 fragColor;
+
+        uniform sampler2D uPrevTrailTex;
+        uniform vec2 uResolution;
+        uniform float uTime;
+        uniform float uDeltaTime;
+        uniform vec2 uGravity;
+        uniform vec2 uHandVel;
+        uniform float uIgnition;
+        uniform int uLayerCount;
+        uniform int uEffectType[$MAX_LAYERS];
+        uniform vec2 uAnchor[$MAX_LAYERS];
+        uniform vec4 uTransform[$MAX_LAYERS];
+        uniform vec3 uColor[$MAX_LAYERS];
+
+        float tHash(vec2 p) {
+            vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.x + p3.y) * p3.z);
+        }
+
+        float tNoise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+                mix(tHash(i), tHash(i + vec2(1.0, 0.0)), f.x),
+                mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), f.x),
+                f.y
+            );
+        }
+
+        void main() {
+            float aspect = uResolution.x / max(uResolution.y, 1.0);
+            float dt = clamp(uDeltaTime, 0.008, 0.045);
+
+            // Real Earth gravity vector in screen UV space (default 0, +1 = down).
+            // Smoke & hot embers rise UPWARD (-uGravity), so advect backward by sampling +uGravity.
+            vec2 gDir = (length(uGravity) > 0.001) ? normalize(uGravity) : vec2(0.0, 1.0);
+
+            // Swirling turbulent wind curl so lingering smoke ribbons billow naturally in mid-air
+            float swirlA = tNoise(vScreenUv * 8.5 + vec2(0.0, uTime * 1.4)) - 0.5;
+            float swirlB = tNoise(vScreenUv * 15.0 + vec2(uTime * 0.9, -uTime * 1.8)) - 0.5;
+            vec2 sideDir = vec2(-gDir.y, gDir.x);
+
+            vec2 advectScreen = gDir * (dt * 0.24) + sideDir * (swirlA * dt * 0.13 + swirlB * dt * 0.06);
+            vec2 prevScreenUv = vScreenUv + advectScreen;
+            vec2 prevFboUv = vec2(prevScreenUv.x, 1.0 - prevScreenUv.y);
+
+            vec4 prev = vec4(0.0);
+            if (prevFboUv.x > 0.004 && prevFboUv.x < 0.996 && prevFboUv.y > 0.004 && prevFboUv.y < 0.996) {
+                // Soft 5-tap diffusion keeps smoke plumes silky instead of pixelated
+                vec2 px = vec2(1.25) / max(uResolution, vec2(1.0));
+                vec4 c0 = texture(uPrevTrailTex, prevFboUv);
+                vec4 c1 = texture(uPrevTrailTex, prevFboUv + vec2(px.x, 0.0));
+                vec4 c2 = texture(uPrevTrailTex, prevFboUv - vec2(px.x, 0.0));
+                vec4 c3 = texture(uPrevTrailTex, prevFboUv + vec2(0.0, px.y));
+                vec4 c4 = texture(uPrevTrailTex, prevFboUv - vec2(0.0, px.y));
+                prev = c0 * 0.52 + (c1 + c2 + c3 + c4) * 0.12;
+            }
+
+            // Embers cool & fade faster than billowing dark smoke trails
+            float emberDecay = pow(0.84, dt * 60.0);
+            float smokeDecay = pow(0.915, dt * 60.0);
+            vec3 outEmber = prev.rgb * emberDecay;
+            float outSmoke = prev.a * smokeDecay;
+
+            float speed = length(uHandVel);
+            float ign = clamp(uIgnition, 0.35, 1.35);
+
+            for (int i = 0; i < $MAX_LAYERS; i++) {
+                if (i >= uLayerCount) break;
+                int fxId = uEffectType[i];
+                // Inject physical smoke/ember trails for Fireball, Flamethrower, Meteor, Lightning, Saber
+                if (fxId != 0 && fxId != 1 && fxId != 2 && fxId != 12 && fxId != 17) continue;
+
+                float scale = max(uTransform[i].x, 0.25);
+                float weight = uTransform[i].z * uTransform[i].w;
+                if (weight < 0.02) continue;
+
+                vec2 rel = (vScreenUv - uAnchor[i]);
+                rel.x *= aspect;
+                rel /= scale;
+
+                // Seed slightly above flame heart where rising smoke & detached embers peel off
+                vec2 smokeCenter = rel + gDir * 0.09;
+                float dSmoke = length(smokeCenter);
+                float dEmber = length(rel);
+
+                float nGrain = tNoise(rel * 16.0 + vec2(uTime * 3.2, -uTime * 4.5));
+                float wakeBoost = 0.55 + clamp(speed * 1.15, 0.0, 1.65);
+
+                if (fxId == 0 || fxId == 17 || fxId == 12) {
+                    // Hot spark ribbons trailing moving palm + curling soot wisps
+                    float sparkSeed = exp(-dEmber * 16.5) * smoothstep(0.32, 0.85, nGrain) * wakeBoost * ign;
+                    float emberGlow = exp(-dEmber * 10.5) * clamp(speed * 0.85, 0.06, 0.95) * ign;
+                    vec3 sparkCol = mix(vec3(1.0, 0.55, 0.12), uColor[i], 0.45);
+                    outEmber += sparkCol * (sparkSeed * 0.55 + emberGlow * 0.42) * weight;
+
+                    float smokeSeed = exp(-dSmoke * 8.2) * (0.45 + 0.55 * nGrain) * (0.42 + (1.2 - ign) * 0.35 + speed * 0.45);
+                    outSmoke = max(outSmoke, clamp(outSmoke + smokeSeed * 0.26 * weight, 0.0, 0.95));
+                } else {
+                    // Subtle plasma/saber ionized motion wake
+                    float plasmaWake = exp(-dEmber * 15.0) * clamp(speed * 0.9, 0.04, 0.85);
+                    outEmber += uColor[i] * plasmaWake * 0.45 * weight;
+                }
+            }
+
+            fragColor = vec4(clamp(outEmber, 0.0, 1.0), clamp(outSmoke, 0.0, 0.95));
+        }
+    """.trimIndent()
+
+    /**
+     * Pass 3 — Dual-Pass Separable 9-Tap Optical Cinema Bloom Shader.
+     *  - uPassMode == 0: Extract blazing VFX energy (strictly weighted by scene.a VFX mask
+     *    so real walls/faces NEVER turn milky!) + horizontal 9-tap Gaussian blur.
+     *  - uPassMode == 1: Vertical 9-tap Gaussian blur producing lush atmospheric lens glow.
+     */
+    val FRAGMENT_SHADER_BLOOM: String = """
+        #version 300 es
+        precision highp float;
+        precision highp int;
+
+        in vec2 vFboUv;
+        in vec2 vScreenUv;
+        out vec4 fragColor;
+
+        uniform sampler2D uInputTex;
+        uniform vec2 uTexelSize;
+        uniform int uPassMode;
+
+        vec3 extractBloom(vec2 uv) {
+            vec4 s = texture(uInputTex, clamp(uv, 0.002, 0.998));
+            float lum = dot(s.rgb, vec3(0.299, 0.587, 0.114));
+            // Strictly prioritize CGI VFX emission (stored in s.a) + extreme specular sparks
+            float vfxEnergy = s.a * smoothstep(0.18, 0.88, lum + s.a * 0.55);
+            float naturalSpec = smoothstep(0.94, 1.0, lum) * 0.10;
+            return s.rgb * clamp(vfxEnergy * 1.35 + naturalSpec, 0.0, 1.6);
+        }
+
+        void main() {
+            float weights[5] = float[5](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
+            vec2 dir = (uPassMode == 0) ? vec2(uTexelSize.x * 2.1, 0.0) : vec2(0.0, uTexelSize.y * 2.1);
+
+            vec3 acc;
+            if (uPassMode == 0) {
+                acc = extractBloom(vFboUv) * weights[0];
+                for (int i = 1; i < 5; i++) {
+                    vec2 off = dir * float(i);
+                    acc += extractBloom(vFboUv + off) * weights[i];
+                    acc += extractBloom(vFboUv - off) * weights[i];
+                }
+            } else {
+                acc = texture(uInputTex, vFboUv).rgb * weights[0];
+                for (int i = 1; i < 5; i++) {
+                    vec2 off = dir * float(i);
+                    acc += texture(uInputTex, clamp(vFboUv + off, 0.002, 0.998)).rgb * weights[i];
+                    acc += texture(uInputTex, clamp(vFboUv - off, 0.002, 0.998)).rgb * weights[i];
+                }
+            }
+            fragColor = vec4(acc, 1.0);
+        }
+    """.trimIndent()
+
+    /**
+     * Pass 4 — Final Hollywood Optical Composite Shader.
+     * Combines Scene FBO + Separable Optical Cinema Bloom + Subtle Horizontal Anamorphic Flare
+     * + ACES Filmic Highlight Roll-Off + Matched CMOS Camera Micro-Grain!
+     */
+    val FRAGMENT_SHADER_COMPOSITE: String = """
+        #version 300 es
+        precision highp float;
+        precision highp int;
+
+        in vec2 vFboUv;
+        in vec2 vScreenUv;
+        out vec4 fragColor;
+
+        uniform sampler2D uSceneTex;
+        uniform sampler2D uBloomTex;
+        uniform vec2 uResolution;
+        uniform float uTime;
+        uniform float uSplitPos;
+
+        vec3 acesFilmic(vec3 x) {
+            const float a = 2.51;
+            const float b = 0.03;
+            const float c = 2.43;
+            const float d = 0.59;
+            const float e = 0.14;
+            return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+        }
+
+        float grainHash(vec2 p) {
+            vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.x + p3.y) * p3.z);
+        }
+
+        void main() {
+            vec4 scene = texture(uSceneTex, vFboUv);
+            vec3 color = scene.rgb;
+            float vfxMask = scene.a;
+
+            // Respect interactive Before/After split cleanly (right side stays 100% raw)
+            if (uSplitPos < 0.995 && vScreenUv.x > uSplitPos) {
+                fragColor = vec4(color, 1.0);
+                return;
+            }
+
+            // Wide optical cinema bloom + subtle horizontal anamorphic warmth across blazing VFX cores
+            vec3 bloom = texture(uBloomTex, vFboUv).rgb;
+            vec3 anamorphic = (
+                texture(uBloomTex, clamp(vFboUv + vec2(0.032, 0.0), 0.002, 0.998)).rgb +
+                texture(uBloomTex, clamp(vFboUv - vec2(0.032, 0.0), 0.002, 0.998)).rgb +
+                texture(uBloomTex, clamp(vFboUv + vec2(0.068, 0.0), 0.002, 0.998)).rgb * 0.55 +
+                texture(uBloomTex, clamp(vFboUv - vec2(0.068, 0.0), 0.002, 0.998)).rgb * 0.55
+            ) * 0.085;
+
+            vec3 hdr = color + bloom * 0.52 + anamorphic;
+
+            // Blend ACES filmic roll-off smoothly where bright VFX emission is active
+            // so real skin tones stay authentic while blazing fire cores become creamy white-hot!
+            float bloomEnergy = clamp(vfxMask + dot(bloom, vec3(0.35, 0.45, 0.20)) * 1.4, 0.0, 1.0);
+            vec3 aces = acesFilmic(hdr * 1.08);
+            vec3 finalRgb = mix(clamp(hdr, 0.0, 1.0), aces, bloomEnergy * 0.72);
+
+            // Subtle CMOS sensor grain matched onto VFX pixels so procedural CGI blends invisibly into real video
+            float g = (grainHash(floor(vFboUv * uResolution) + fract(uTime * 29.97) * 97.0) - 0.5) * 0.022;
+            finalRgb = clamp(finalRgb + g * (0.18 + vfxMask * 0.82), 0.0, 1.0);
+
+            fragColor = vec4(finalRgb, 1.0);
         }
     """.trimIndent()
 
@@ -49,14 +319,35 @@ object VfxShaderSource {
             #version 300 es
             #extension GL_OES_EGL_image_external_essl3 : require
             precision highp float;
+            precision highp int;
             uniform samplerExternalOES uTexSampler;
             uniform sampler2D uPersonMask;
+            uniform sampler2D uTrailTex;
+            uniform int uHasTrail;
+            uniform mat4 uTexMatrix;
+            uniform int uMirrorX;
             """.trimIndent()
         } else {
             """
             #version 300 es
             precision highp float;
+            precision highp int;
             uniform sampler2D uTexSampler;
+            """.trimIndent()
+        }
+
+        val screenDeltaHelper = if (useExternalOes) {
+            """
+            vec2 screenDeltaToTexDelta(vec2 dScreen) {
+                vec2 dSrc = vec2(uMirrorX == 1 ? -dScreen.x : dScreen.x, dScreen.y);
+                return (uTexMatrix * vec4(dSrc, 0.0, 0.0)).xy;
+            }
+            """.trimIndent()
+        } else {
+            """
+            vec2 screenDeltaToTexDelta(vec2 dScreen) {
+                return vec2(dScreen.x, -dScreen.y);
+            }
             """.trimIndent()
         }
 
@@ -64,6 +355,38 @@ object VfxShaderSource {
             "float maskSample = (uHasMask == 1) ? texture(uPersonMask, clamp(finalScreenUv, 0.0, 1.0)).r : smoothstep(0.28, 0.72, baseLuma);"
         } else {
             "float maskSample = smoothstep(0.28, 0.72, baseLuma);"
+        }
+
+        val trailCompositeSnippet = if (useExternalOes) {
+            """
+            // Temporal Ping-Pong Smoke & Glowing Ember Trail Wake from moving palm
+            if (uHasTrail == 1) {
+                vec2 trailUv = vec2(clamp(finalScreenUv.x, 0.002, 0.998), 1.0 - clamp(finalScreenUv.y, 0.002, 0.998));
+                vec4 trailSample = texture(uTrailTex, trailUv);
+                float trailSmoke = clamp(trailSample.a * 0.56, 0.0, 0.62);
+                vec3 trailSoot = mix(vec3(0.045, 0.04, 0.042), trailSample.rgb * 0.65, clamp(dot(trailSample.rgb, vec3(0.4)), 0.0, 0.65));
+                composed = mix(composed, trailSoot, trailSmoke);
+                composed += trailSample.rgb * 0.88;
+                vfxBloomMask = max(vfxBloomMask, clamp(dot(trailSample.rgb, vec3(0.35, 0.50, 0.15)) * 1.15, 0.0, 0.85));
+            }
+            """.trimIndent()
+        } else {
+            ""
+        }
+
+        val finalOutputLine = if (useExternalOes) {
+            """
+            // Pass 2 outputs composed RGB + dedicated VFX bloom emission mask in alpha (Pass 3 & 4 apply Optical Bloom + ACES)
+            float outBloomAlpha = (uSplitPos < 0.995 && screenUv.x > uSplitPos) ? 0.0 : clamp(vfxBloomMask, 0.0, 1.0);
+            fragColor = vec4(outputRgb, outBloomAlpha);
+            """.trimIndent()
+        } else {
+            """
+            // Single-pass Media3 MP4 export applies ACES filmic roll-off inline for identical Hollywood dynamic range
+            vec3 exportAces = clamp((outputRgb * (2.51 * outputRgb + 0.03)) / (outputRgb * (2.43 * outputRgb + 0.59) + 0.14), 0.0, 1.0);
+            float exportBlend = (uSplitPos < 0.995 && screenUv.x > uSplitPos) ? 0.0 : clamp(vfxBloomMask * 0.72, 0.0, 0.72);
+            fragColor = vec4(mix(outputRgb, exportAces, exportBlend), 1.0);
+            """.trimIndent()
         }
 
         return """
@@ -83,6 +406,12 @@ uniform int uCloneDuel;
 uniform int uHasMask;
 uniform float uSplitPos;
 uniform int uLayerCount;
+
+// Offline Hollywood Realism Engine Live Physics Uniforms
+uniform vec2 uGravity;
+uniform vec2 uWorldShift;
+uniform vec2 uHandVel;
+uniform float uIgnition;
 
 uniform int uEffectType[$MAX_LAYERS];
 uniform vec2 uAnchor[$MAX_LAYERS];
@@ -158,6 +487,60 @@ vec3 sampleSource(vec2 screenUv, vec2 texUv) {
     return sampleStudioBackdrop(screenUv);
 }
 
+$screenDeltaHelper
+
+// Divergence-free 2D curl-noise velocity field for authentic rolling fluid flames & billowing smoke
+vec2 curlNoise(vec2 p) {
+    const float eps = 0.035;
+    float nY1 = fbm(p + vec2(0.0, eps));
+    float nY2 = fbm(p - vec2(0.0, eps));
+    float nX1 = fbm(p + vec2(eps, 0.0));
+    float nX2 = fbm(p - vec2(eps, 0.0));
+    return vec2((nY1 - nY2) / (2.0 * eps), -(nX1 - nX2) / (2.0 * eps));
+}
+
+// Physically inspired 900K -> 6500K Blackbody Radiation Spectrum (adapts smoothly to custom flame tints)
+vec3 blackbodyFire(float temp, vec3 col, vec3 col2) {
+    float t = clamp(temp, 0.0, 1.0);
+    // Natural physical orange-gold blackbody curve
+    vec3 cDark = vec3(0.24, 0.025, 0.005);
+    vec3 cRed  = vec3(0.86, 0.14, 0.015);
+    vec3 cOrg  = vec3(1.00, 0.46, 0.045);
+    vec3 cGold = vec3(1.00, 0.84, 0.34);
+    vec3 cHot  = vec3(1.00, 0.98, 0.91);
+
+    vec3 naturalFire = (t < 0.25)
+        ? mix(cDark, cRed, t / 0.25)
+        : (t < 0.55)
+            ? mix(cRed, cOrg, (t - 0.25) / 0.30)
+            : (t < 0.82)
+                ? mix(cOrg, cGold, (t - 0.55) / 0.27)
+                : mix(cGold, cHot, (t - 0.82) / 0.18);
+
+    // Detect if user picked a non-default variant (e.g. Blue Dragon Flame, Emerald Wildfire, Violet Fire)
+    vec3 defaultOrange = vec3(1.0, 0.42, 0.10);
+    float customTint = smoothstep(0.18, 0.65, length(col - defaultOrange));
+    if (customTint < 0.01) {
+        return naturalFire;
+    }
+
+    vec3 customFire = (t < 0.30)
+        ? mix(col * 0.22, col * 0.85, t / 0.30)
+        : (t < 0.72)
+            ? mix(col * 0.85, mix(col, col2, 0.55) * 1.15, (t - 0.30) / 0.42)
+            : mix(mix(col, col2, 0.55) * 1.15, vec3(0.96, 0.98, 1.0), (t - 0.72) / 0.28);
+
+    return mix(naturalFire, customFire, customTint);
+}
+
+struct FireballSample {
+    vec3 fireRgb;
+    vec3 smokeRgb;
+    float smokeAlpha;
+    float bloomMask;
+    float flicker;
+};
+
 vec3 applyColorLut(vec3 c, int lutId) {
     if (lutId == 0) return c;
     float luma = dot(c, vec3(0.299, 0.587, 0.114));
@@ -188,30 +571,172 @@ vec3 applyColorLut(vec3 c, int lutId) {
     }
 }
 
-// 0: Inferno Palm Fireball
-vec3 fxPalmFireball(vec2 p, float t, vec3 col) {
-    vec2 fp = vec2(p.x, p.y * 0.82 + 0.04);
-    float d = length(fp);
-    float n1 = fbm(vec2(fp.x * 6.5, fp.y * 5.0 + t * 4.2));
-    float n2 = fbm(vec2(fp.x * 12.0 - t * 1.2, fp.y * 10.0 + t * 6.8));
-    float flameShape = d - 0.12 - (n1 * 0.13 + n2 * 0.06) * smoothstep(-0.35, 0.18, -fp.y);
-    float core = exp(-length(p * vec2(1.1, 1.0)) * 12.5);
-    float body = smoothstep(0.11, -0.05, flameShape);
-    float halo = exp(-d * 4.6) * 0.65;
+// 0: Inferno Palm Fireball — Physical Volumetric Curl-Noise Flame, Blackbody Core, Opaque Soot Smoke & Ballistic Embers
+FireballSample fxPalmFireballPhysical(
+    vec2 p,
+    float t,
+    vec3 col,
+    vec3 col2,
+    vec2 gravityDir,
+    vec2 handVel,
+    float ignition
+) {
+    FireballSample res;
+    res.fireRgb = vec3(0.0);
+    res.smokeRgb = vec3(0.0);
+    res.smokeAlpha = 0.0;
+    res.bloomMask = 0.0;
 
-    // Rising embers
-    float sparks = 0.0;
-    for (int i = 0; i < 6; i++) {
+    // Coherent multi-frequency firelight flicker (13Hz + 23Hz + 6.5Hz) shared by core & 3D directional relighting
+    float flicker = 0.86 + 0.12 * sin(t * 13.7) + 0.08 * sin(t * 23.3 + 1.4) + 0.05 * cos(t * 6.5);
+    res.flicker = flicker;
+
+    float ign = clamp(ignition, 0.36, 1.35);
+
+    // Align flame coordinate frame to oppose real Earth gravity (-uGravity = UP toward real sky!)
+    vec2 downDir = (length(gravityDir) > 0.001) ? normalize(gravityDir) : vec2(0.0, 1.0);
+    vec2 upDir = -downDir;
+    vec2 rightDir = vec2(-upDir.y, upDir.x);
+
+    // Project pixel into gravity frame: gx = horizontal across palm, gy = vertical height ABOVE palm
+    float gx = dot(p, rightDir);
+    float gy = dot(p, upDir);
+
+    // Aerodynamic wind/inertia bend opposite real 2D hand velocity (whips flame tips when waving hand!)
+    float velRight = dot(handVel, rightDir);
+    float velUp = dot(handVel, upDir);
+    float heightAboveBase = max(gy + 0.08, 0.0);
+    float bend = clamp(velRight, -1.8, 1.8) * 0.24 * (heightAboveBase * heightAboveBase * 3.8 + heightAboveBase * 0.7);
+    gx += bend;
+    // Moving hand down stretches flame taller; thrusting up compresses it dynamically
+    float heightStretch = clamp(1.0 - velUp * 0.14, 0.78, 1.28) * mix(0.62, 1.14, clamp((ign - 0.35) / 0.85, 0.0, 1.0));
+
+    vec2 fp = vec2(gx, gy / max(heightStretch, 0.55));
+
+    // === 1. DIVERGENCE-FREE CURL-NOISE FLUID ADVECTION ===
+    // Two scrolling curl fields: broad rolling thermal plume + fast razor-sharp licking flame tongues
+    vec2 scrollSlow = vec2(0.0, -t * 2.85);
+    vec2 scrollFast = vec2(sin(t * 1.7) * 0.35, -t * 5.65);
+
+    vec2 curl1 = curlNoise(fp * 5.2 + scrollSlow);
+    vec2 curl2 = curlNoise(fp * 11.5 + curl1 * 0.42 + scrollFast);
+
+    // Turbulence grows dynamically with altitude above the calm palm ignition heart
+    float riseFactor = smoothstep(-0.07, 0.32, fp.y);
+    vec2 advected = fp + curl1 * (0.042 + 0.095 * riseFactor) + curl2 * (0.016 + 0.042 * riseFactor);
+
+    // Organic roaring torch/teardrop flame silhouette cradling the palm
+    // Base hugs palm at gy ~ -0.04; narrows smoothly into whipping tongues up to gy ~ +0.36
+    float verticalMask = smoothstep(-0.125, -0.02, advected.y) * smoothstep(0.42, 0.02, advected.y);
+    float taperWidth = mix(0.115, 0.014, smoothstep(-0.05, 0.36, advected.y)) * (0.85 + 0.22 * ign);
+    float radialDist = abs(advected.x) / max(taperWidth, 0.008);
+
+    // Ridged cellular flame folds (creates bright glowing ribbons folding over darker hollow pockets!)
+    float turbA = fbm(advected * vec2(7.5, 5.2) + vec2(0.0, -t * 4.4));
+    float turbB = fbm(advected * vec2(15.5, 11.0) + curl1 * 0.55 + vec2(0.0, -t * 7.6));
+    float ridge = 1.0 - abs(turbB * 2.0 - 1.0);
+    float ridgeSharp = ridge * ridge;
+
+    // Combine silhouette envelope with sharp turbulent tongues & hollow convective folds
+    float flameEnvelope = (1.0 - radialDist * radialDist) * verticalMask;
+    float rawTemp = flameEnvelope * (0.72 + 0.62 * turbA)
+        + (ridgeSharp - 0.34) * 0.44 * smoothstep(1.35, 0.15, radialDist) * verticalMask;
+
+    // Detached snapping flame wisps licking cleanly off the upper tips
+    float wispMask = smoothstep(0.10, 0.26, fp.y) * smoothstep(0.46, 0.22, fp.y) * smoothstep(0.16, 0.02, abs(advected.x));
+    float detachedLick = smoothstep(0.56, 0.86, turbA * 0.55 + ridgeSharp * 0.55) * wispMask * 0.68;
+
+    // Compact white-hot 6500K plasma/gas ignition heart resting just above palm center
+    vec2 heartP = vec2(fp.x * 1.15, (fp.y - 0.015) * 1.35);
+    float heartDist = length(heartP + curl1 * 0.016);
+    float heartBoost = exp(-heartDist * 16.5) * (0.85 + 0.35 * ign) * flicker;
+
+    float temperature = clamp(rawTemp * (0.82 + 0.32 * ign) + detachedLick + heartBoost * 0.62, 0.0, 1.0);
+    float flameDensity = smoothstep(0.11, 0.38, temperature);
+
+    // Physical blackbody emission with crisp luminous edge contrast
+    vec3 flameColor = blackbodyFire(temperature, col, col2);
+    float intensityScale = (0.95 + 0.85 * temperature * temperature) * flicker * mix(0.65, 1.22, clamp(ign, 0.35, 1.25));
+    vec3 fireEmit = flameColor * flameDensity * intensityScale;
+
+    // Subtle incandescent hot-core radiation right in the ignition cradle
+    fireEmit += blackbodyFire(0.96, col, col2) * exp(-heartDist * 22.0) * 0.72 * ign * flicker;
+
+    // === 2. REAL BEER-LAMBERT OPAQUE DARK SOOT SMOKE PLUME ===
+    // Rises above & curls slightly behind the upper flame tips — darkens bright walls behind fire!
+    vec2 smokeP = vec2(gx * 0.88 + bend * 0.45, gy - 0.05);
+    vec2 smokeCurl = curlNoise(smokeP * 4.2 + vec2(0.0, -t * 1.65));
+    vec2 smokeAdv = smokeP + smokeCurl * (0.055 + 0.095 * smoothstep(0.0, 0.55, smokeP.y));
+
+    float smokeRise = smoothstep(0.02, 0.20, smokeAdv.y) * smoothstep(0.68, 0.16, smokeAdv.y);
+    float smokeWidth = mix(0.13, 0.26, smoothstep(0.04, 0.58, smokeAdv.y));
+    float smokeRad = smoothstep(smokeWidth, smokeWidth * 0.18, abs(smokeAdv.x));
+    float smokeFbm = fbm(smokeAdv * vec2(6.5, 5.2) + vec2(0.0, -t * 2.15));
+    float smokeBillow = smoothstep(0.32, 0.78, smokeFbm) * smokeRise * smokeRad;
+
+    // Closed fist (low ignition) produces denser moody smoldering smoke!
+    float smolderBoost = mix(1.28, 0.82, clamp((ign - 0.38) / 0.70, 0.0, 1.0));
+    float smokeAlpha = clamp(smokeBillow * 0.68 * smolderBoost * (1.0 - flameDensity * 0.72), 0.0, 0.72);
+
+    // Warm orange under-lighting on smoke bellies closest to the fireball below!
+    float distFromCore = length(vec2(gx, gy - 0.06));
+    float underLight = exp(-distFromCore * 4.4) * (0.55 + 0.45 * smokeFbm) * flicker * ign;
+    vec3 darkSoot = vec3(0.042, 0.038, 0.044);
+    vec3 underLitTint = blackbodyFire(0.45, col, col2) * 0.68;
+    res.smokeRgb = mix(darkSoot, underLitTint, clamp(underLight * 0.85, 0.0, 0.78));
+    res.smokeAlpha = smokeAlpha;
+
+    // === 3. 18 BALLISTIC CURLING EMBERS & GLOWING ASH FLAKES ===
+    vec3 embers = vec3(0.0);
+    float sparkBloom = 0.0;
+    for (int i = 0; i < 18; i++) {
         float fi = float(i);
-        float cycle = fract(t * (0.65 + fi * 0.11) + fi * 0.23);
-        vec2 sp = vec2(sin(fi * 4.1 + t * 3.0) * (0.08 + cycle * 0.14), 0.04 - cycle * 0.42);
-        float sd = length(p - sp);
-        sparks += exp(-sd * 68.0) * (1.0 - cycle);
+        float seed = hash12(vec2(fi * 13.7, 4.9));
+        float speedRate = 0.42 + seed * 0.58;
+        float life = fract(t * speedRate + hash12(vec2(fi * 7.3, 19.1)));
+
+        // Launch inside palm cradle, accelerate upward with swirling turbulent drift & hand inertia
+        float launchX = (hash12(vec2(fi * 3.1, 8.7)) - 0.5) * 0.15;
+        float launchY = -0.03 + hash12(vec2(fi * 9.7, 1.3)) * 0.08;
+        float swirlX = sin(life * 9.5 + fi * 2.4 + t * 2.5) * (0.045 + life * 0.12)
+            - clamp(velRight, -1.6, 1.6) * life * 0.14;
+        float riseY = life * (0.36 + seed * 0.34) * heightStretch;
+
+        vec2 ep = vec2(launchX + swirlX, launchY + riseY);
+        vec2 dp = vec2(gx, gy) - ep;
+
+        // Slight vertical motion streak along travel direction
+        vec2 stretchDp = vec2(dp.x * 1.45, dp.y * 0.62);
+        float ed = length(stretchDp);
+        float sparkSize = mix(115.0, 72.0, seed);
+        float emberDot = exp(-ed * sparkSize);
+        float emberHalo = exp(-ed * (sparkSize * 0.28)) * 0.22;
+
+        // Sparks twinkle and cool from yellow-white to deep orange-red before extinguishing
+        float twinkle = 0.55 + 0.45 * sin(t * (22.0 + fi * 3.7) + fi * 5.0);
+        float fade = smoothstep(0.0, 0.08, life) * smoothstep(1.0, 0.35, life);
+        float emberTemp = clamp(0.95 - life * 0.68, 0.22, 0.95);
+        vec3 emberCol = blackbodyFire(emberTemp, col, col2);
+
+        embers += emberCol * (emberDot * 1.55 + emberHalo) * twinkle * fade;
+        sparkBloom += emberDot * fade * 0.45;
     }
 
-    vec3 hotCore = vec3(1.0, 0.97, 0.85);
-    vec3 midFire = mix(col, vec3(1.0, 0.82, 0.28), 0.42);
-    return hotCore * core * 1.6 + midFire * body * 1.15 + col * halo + vec3(1.0, 0.88, 0.5) * sparks * 1.3;
+    res.fireRgb = fireEmit + embers * (0.75 + 0.35 * ign);
+    // Emit bright core + tongue peaks + sparks into Pass 3 Optical Cinema Bloom
+    res.bloomMask = clamp(
+        smoothstep(0.50, 0.96, temperature) * flameDensity * 0.95 +
+        exp(-heartDist * 14.0) * 0.85 * ign +
+        sparkBloom,
+        0.0,
+        1.0
+    );
+    return res;
+}
+
+// Legacy signature alias kept cleanly for compatibility with any caller
+vec3 fxPalmFireball(vec2 p, float t, vec3 col) {
+    return fxPalmFireballPhysical(p, t, col, vec3(1.0, 0.82, 0.28), vec2(0.0, 1.0), vec2(0.0), 1.0).fireRgb;
 }
 
 // 1: Thunder Surge Lightning Ball
@@ -1285,11 +1810,14 @@ void main() {
     vec2 screenUv = vUv;
     vec2 texUv = vTexUv;
 
-    // 1. Compute global camera shake & shockwave UV displacement from active layers
+    // 1. Compute global camera shake, shockwave & convective heat-haze UV refraction from active layers
     vec2 shakeOffset = vec2(0.0);
     vec2 warpOffset = vec2(0.0);
     float glitchAmt = 0.0;
     vec3 glitchTint = vec3(0.0);
+    vec2 gDirGlobal = (length(uGravity) > 0.001) ? normalize(uGravity) : vec2(0.0, 1.0);
+    vec2 upDirGlobal = -gDirGlobal;
+    vec2 rightDirGlobal = vec2(-upDirGlobal.y, upDirGlobal.x);
 
     for (int i = 0; i < $MAX_LAYERS; i++) {
         if (i >= uLayerCount) break;
@@ -1301,6 +1829,25 @@ void main() {
                 sin(lt * 61.0 + float(i) * 3.1),
                 cos(lt * 53.0 + float(i) * 5.7)
             ) * shake * 0.011;
+        }
+        if (uEffectType[i] == 0) {
+            // Physical Convective Heat-Haze Refraction rising above the Inferno Palm Fireball!
+            // Physically bends real walls, doorframes & faces directly behind the rising hot air plume
+            float sc = max(uTransform[i].x, 0.25);
+            vec2 dp = (screenUv - uAnchor[i]);
+            dp.x *= aspect;
+            dp /= sc;
+            float hx = dot(dp, rightDirGlobal);
+            float hy = dot(dp, upDirGlobal);
+            float heatZone = smoothstep(-0.08, 0.10, hy) * smoothstep(0.82, 0.14, hy)
+                * exp(-(hx * hx) / (0.018 + max(hy, 0.0) * 0.055));
+            if (heatZone > 0.005) {
+                float w1 = fbm(vec2(hx * 14.0, hy * 9.0 - lt * 6.8)) - 0.5;
+                float w2 = noise2D(vec2(hx * 28.0 + lt * 3.1, hy * 22.0 - lt * 11.5)) - 0.5;
+                vec2 heatShift = (rightDirGlobal * w1 * 1.15 + upDirGlobal * w2 * 0.55)
+                    * heatZone * 0.0145 * env * clamp(uIgnition, 0.4, 1.3);
+                warpOffset += vec2(heatShift.x / max(aspect, 0.1), heatShift.y);
+            }
         }
         if (uEffectType[i] == 6) {
             // Shockwave UV refraction
@@ -1317,8 +1864,9 @@ void main() {
         }
     }
 
-    vec2 finalScreenUv = screenUv + shakeOffset + warpOffset;
-    vec2 finalTexUv = texUv + shakeOffset + warpOffset;
+    vec2 totalScreenOffset = shakeOffset + warpOffset;
+    vec2 finalScreenUv = screenUv + totalScreenOffset;
+    vec2 finalTexUv = texUv + screenDeltaToTexDelta(totalScreenOffset);
 
     // Raw footage (used for Before/After comparison)
     vec3 rawColor = sampleSource(screenUv, texUv);
@@ -1328,9 +1876,10 @@ void main() {
     if (glitchAmt > 0.01) {
         float band = step(0.76, noise2D(vec2(floor(finalScreenUv.y * 28.0), floor(uTime * 15.0))));
         float shift = (0.006 + band * 0.022) * glitchAmt;
-        float r = sampleSource(finalScreenUv + vec2(shift, 0.0), finalTexUv + vec2(shift, 0.0)).r;
+        vec2 dTexShift = screenDeltaToTexDelta(vec2(shift, 0.0));
+        float r = sampleSource(finalScreenUv + vec2(shift, 0.0), finalTexUv + dTexShift).r;
         float g = sampleSource(finalScreenUv, finalTexUv).g;
-        float b = sampleSource(finalScreenUv - vec2(shift, 0.0), finalTexUv - vec2(shift, 0.0)).b;
+        float b = sampleSource(finalScreenUv - vec2(shift, 0.0), finalTexUv - dTexShift).b;
         float scan = 0.94 + 0.06 * sin(finalScreenUv.y * uResolution.y * 1.4);
         baseColor = vec3(r, g, b) * scan + glitchTint * band * 0.14 * glitchAmt;
     } else {
@@ -1340,10 +1889,12 @@ void main() {
     // 3. Apply Filmic Color Grading LUT
     vec3 graded = applyColorLut(baseColor, uLutId);
 
-    // 4. Composite all active superpower VFX layers + Interactive Glow Light Spill + Ground Scorch
+    // 4. Composite all active superpower VFX layers + 3D Directional Relighting + Opaque Smoke + Ground Scorch
     vec3 composed = graded;
     float baseLuma = dot(graded, vec3(0.299, 0.587, 0.114));
+    float vfxBloomMask = 0.0;
     $maskEvalLine
+    $trailCompositeSnippet
 
     for (int i = 0; i < $MAX_LAYERS; i++) {
         if (i >= uLayerCount) break;
@@ -1359,7 +1910,13 @@ void main() {
         float depthMode = uRealism[i].z;
         float lt = uRealism[i].w;
 
-        vec2 localP = finalScreenUv - anchor;
+        // Subtle 3D Gyroscope parallax lock for world-pinned disaster/portal effects
+        vec2 effectiveAnchor = anchor;
+        if (fxId == 7 || fxId == 12 || fxId == 13 || fxId == 14 || fxId == 15 || fxId == 16) {
+            effectiveAnchor = clamp(anchor + uWorldShift * 0.55, vec2(0.05), vec2(0.95));
+        }
+
+        vec2 localP = finalScreenUv - effectiveAnchor;
         localP.x *= aspect;
         localP = rotate2D(localP, -rotRad) / scale;
 
@@ -1370,10 +1927,68 @@ void main() {
             composed *= (1.0 - scorch);
         }
 
-        vec3 fxRgb = vec3(0.0);
+        float weight = intensity * env;
+
         if (fxId == 0) {
-            fxRgb = fxPalmFireball(localP, lt, col);
-        } else if (fxId == 1) {
+            // === #1 INFERNO PALM FIREBALL — FULL HOLLYWOOD VOLUMETRIC COMPOSITE ===
+            FireballSample fb = fxPalmFireballPhysical(
+                localP, lt, col, col2, gDirGlobal, uHandVel, uIgnition
+            );
+
+            // A) Subtle Palm Contact Occlusion Shadow right underneath the ignition base
+            float gxPalm = dot(localP, rightDirGlobal);
+            float gyPalm = dot(localP, upDirGlobal);
+            float contactDist = length(vec2(gxPalm * 0.85, (gyPalm + 0.085) * 2.4));
+            float palmShadow = exp(-contactDist * 7.5) * 0.24 * weight * clamp(maskSample + 0.35, 0.35, 1.0);
+            composed *= (1.0 - palmShadow);
+
+            // B) 3D Surface-Normal Directional Relighting + Subsurface Finger Rim Wrap!
+            // Computes real 2D surface normal from neighboring camera pixels (Sobel luminance gradient)
+            float spillDist = length(localP);
+            if (glowSpill > 0.01 && spillDist < 0.85) {
+                vec2 stepPx = vec2(2.2) / max(uResolution, vec2(1.0));
+                vec2 dTexX = screenDeltaToTexDelta(vec2(stepPx.x, 0.0));
+                vec2 dTexY = screenDeltaToTexDelta(vec2(0.0, stepPx.y));
+                float lumR = dot(sampleSource(finalScreenUv + vec2(stepPx.x, 0.0), finalTexUv + dTexX), vec3(0.299, 0.587, 0.114));
+                float lumL = dot(sampleSource(finalScreenUv - vec2(stepPx.x, 0.0), finalTexUv - dTexX), vec3(0.299, 0.587, 0.114));
+                float lumD = dot(sampleSource(finalScreenUv + vec2(0.0, stepPx.y), finalTexUv + dTexY), vec3(0.299, 0.587, 0.114));
+                float lumU = dot(sampleSource(finalScreenUv - vec2(0.0, stepPx.y), finalTexUv - dTexY), vec3(0.299, 0.587, 0.114));
+
+                vec2 surfGrad = vec2(lumR - lumL, lumD - lumU);
+                float edgeStrength = clamp(length(surfGrad) * 6.5, 0.0, 1.0);
+                vec2 dirToFire = (spillDist > 0.002) ? normalize(-localP) : vec2(0.0, -1.0);
+                vec2 gradDir = (length(surfGrad) > 0.0005) ? normalize(surfGrad) : dirToFire;
+                float facing = clamp(dot(gradDir, dirToFire) * 0.5 + 0.5, 0.0, 1.0);
+
+                // Warm physically-flickering inverse-square firelight falloff
+                float falloff = exp(-spillDist * 3.4) * glowSpill * weight * fb.flicker * clamp(uIgnition, 0.45, 1.3);
+                vec3 fireLightCol = blackbodyFire(0.52, col, col2);
+
+                // Directional rim light on fingers/face creases facing the fireball + soft ambient bounce
+                float directionalKey = (0.38 + 0.95 * edgeStrength * facing);
+                // Neural person/hand mask boosts warm skin subsurface scatter around palm & fingers!
+                float skinSubsurface = (0.55 + 0.65 * maskSample) * (0.28 + 0.72 * baseLuma);
+                composed += fireLightCol * falloff * directionalKey * skinSubsurface * 0.46;
+            }
+
+            // C) Depth-aware factor (clean neural silhouette occlusion when Behind-Person mode is enabled)
+            float depthWeight = (depthMode < 0.5 && uHasVideo == 1)
+                ? mix(1.0, 0.14, smoothstep(0.24, 0.76, maskSample))
+                : 1.0;
+
+            // D) Real Beer-Lambert Opaque Dark Soot Smoke Occlusion (applied BEFORE bright flame tongues!)
+            float finalSmokeA = clamp(fb.smokeAlpha * weight * depthWeight, 0.0, 0.76);
+            composed = mix(composed, fb.smokeRgb, finalSmokeA);
+
+            // E) Luminous Incandescent Volumetric Flame & Ballistic Embers composited cleanly on top!
+            vec3 emissive = fb.fireRgb * weight * depthWeight;
+            composed = composed + emissive * (1.0 - composed * 0.24);
+            vfxBloomMask = max(vfxBloomMask, fb.bloomMask * weight * depthWeight);
+            continue;
+        }
+
+        vec3 fxRgb = vec3(0.0);
+        if (fxId == 1) {
             fxRgb = fxLightningBall(localP, lt, col);
         } else if (fxId == 2) {
             fxRgb = fxLaserSword(localP, lt, col);
@@ -1454,8 +2069,6 @@ void main() {
         // Subtle dual-color harmonic blend so secondary accent enriches all variants
         fxRgb = mix(fxRgb, fxRgb * (0.72 + 0.56 * col2), 0.22);
 
-        float weight = intensity * env;
-
         // Interactive Glow Light Spill illuminating nearby skin/environment pixels
         if (glowSpill > 0.01 && fxId != 9 && fxId != 10 && fxId != 11 && fxId != 19 && fxId != 23 && fxId != 26 && fxId != 31 && fxId != 33) {
             float spillDist = length(localP);
@@ -1467,14 +2080,17 @@ void main() {
         if (depthMode < 0.5 && uHasVideo == 1) {
             float behindAlpha = mix(1.0, 0.16, smoothstep(0.22, 0.75, maskSample));
             composed = 1.0 - (1.0 - composed) * (1.0 - clamp(fxRgb * weight * behindAlpha, 0.0, 1.0));
+            vfxBloomMask = max(vfxBloomMask, clamp(dot(fxRgb, vec3(0.3, 0.5, 0.2)) * weight * behindAlpha * 0.72, 0.0, 1.0));
         } else if (fxId == 4) {
             // 3D Planet uses solid alpha occlusion inside sphere radius + additive atmosphere
             float sphereMask = smoothstep(0.195, 0.185, length(localP)) * weight;
             composed = mix(composed, fxRgb, sphereMask) + fxRgb * (1.0 - sphereMask) * weight * 0.75;
+            vfxBloomMask = max(vfxBloomMask, clamp((1.0 - sphereMask) * dot(fxRgb, vec3(0.3, 0.5, 0.2)) * weight * 0.65, 0.0, 1.0));
         } else {
             // Emissive HDR-style additive/screen hybrid preventing harsh clipping
             vec3 emissive = fxRgb * weight;
             composed = composed + emissive * (1.0 - composed * 0.35);
+            vfxBloomMask = max(vfxBloomMask, clamp(dot(emissive, vec3(0.30, 0.50, 0.20)) * 0.78, 0.0, 1.0));
         }
     }
 
@@ -1536,7 +2152,7 @@ void main() {
         outputRgb = mix(outputRgb, vec3(1.0, 0.96, 0.85), divider);
     }
 
-    fragColor = vec4(outputRgb, 1.0);
+    $finalOutputLine
 }
         """.trimIndent()
     }
