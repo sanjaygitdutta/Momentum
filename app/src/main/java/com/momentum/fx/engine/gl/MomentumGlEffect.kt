@@ -93,9 +93,13 @@ private class MomentumGlShaderProgram(
         }
 
     init {
+        val usedEffectIds = project.vfxLayers
+            .filter { it.isEnabled }
+            .map { it.effectType.shaderId }
+            .toSet()
         programId = GlUtils.createProgram(
             VfxShaderSource.VERTEX_SHADER_EXPORT,
-            VfxShaderSource.buildFragmentShader(useExternalOes = false)
+            VfxShaderSource.buildFragmentShader(useExternalOes = false, activeEffectIds = usedEffectIds)
         )
         locTexSampler = GLES30.glGetUniformLocation(programId, "uTexSampler")
         locResolution = GLES30.glGetUniformLocation(programId, "uResolution")

@@ -1,6 +1,7 @@
 package com.momentum.fx
 
 import com.momentum.fx.domain.TrackingMode
+import com.momentum.fx.domain.VfxEffectType
 import com.momentum.fx.domain.VoiceFxPreset
 import com.momentum.fx.engine.ai.DetectedGesture
 import com.momentum.fx.engine.ai.GyroWorldTracker
@@ -309,5 +310,53 @@ class VisionAndViralFeaturesTest {
         val (cx, cy) = SmartVisionTracker.computeCenterCropScale(480, 640, 1080, 2400)
         assertEquals(0.60f, cx, 0.01f)
         assertEquals(1.00f, cy, 0.01f)
+    }
+
+    @Test
+    fun `modular per-effect shader compiler builds compact shaders for all 37 effects and instant passthrough`() {
+        // Instant <15ms passthrough shader must support live OES texture & dark backdrop fallback
+        assertTrue(VfxShaderSource.FRAGMENT_SHADER_PASSTHROUGH_OES.contains("samplerExternalOES"))
+        assertTrue(VfxShaderSource.FRAGMENT_SHADER_PASSTHROUGH_OES.contains("uniform int uHasVideo"))
+
+        // Single-effect Fireball shader should be drastically smaller than the full 37-effect shader
+        val fullLive = VfxShaderSource.buildFragmentShader(useExternalOes = true)
+        val fireballOnly = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = setOf(0))
+        assertTrue(
+            "Expected fireball modular shader (${fireballOnly.length}) < 40% of full shader (${fullLive.length})",
+            fireballOnly.length < (fullLive.length * 0.40).toInt()
+        )
+        assertTrue(fireballOnly.contains("FireballSample fxPalmFireballPhysical"))
+        assertTrue(fireballOnly.contains("directAces"))
+        assertTrue(!fireballOnly.contains("fxCosmicGauntlet"))
+        assertTrue(!fireballOnly.contains("fxFestivalFireworks"))
+        assertTrue(!fireballOnly.contains("fxLightningBall"))
+
+        // Empty active effect set (camera-only preview) must still produce a balanced, valid shader
+        val cameraOnly = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = emptySet())
+        assertTrue(cameraOnly.startsWith("#version 300 es"))
+        assertTrue(cameraOnly.contains("void main()"))
+        assertEquals(cameraOnly.count { it == '{' }, cameraOnly.count { it == '}' })
+
+        // Every single one of the 37 VFX shader IDs must generate valid live (OES) & export (2D) modular shaders
+        val allIds = VfxEffectType.entries.map { it.shaderId }.distinct().sorted()
+        assertEquals(37, allIds.size)
+        for (id in allIds) {
+            val liveMod = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = setOf(id))
+            val exportMod = VfxShaderSource.buildFragmentShader(useExternalOes = false, activeEffectIds = setOf(id))
+
+            assertTrue("Live modular shader for id=$id missing #version 300 es", liveMod.startsWith("#version 300 es"))
+            assertTrue("Export modular shader for id=$id missing #version 300 es", exportMod.startsWith("#version 300 es"))
+            assertTrue("Live modular shader for id=$id missing void main()", liveMod.contains("void main()"))
+            assertTrue("Export modular shader for id=$id missing void main()", exportMod.contains("void main()"))
+            assertEquals("Unbalanced braces in live shader id=$id", liveMod.count { it == '{' }, liveMod.count { it == '}' })
+            assertEquals("Unbalanced braces in export shader id=$id", exportMod.count { it == '{' }, exportMod.count { it == '}' })
+
+            if (id != 9) {
+                assertTrue("Live shader id=$id missing dispatch branch", liveMod.contains("fxId == $id"))
+                assertTrue("Export shader id=$id missing dispatch branch", exportMod.contains("fxId == $id"))
+            } else {
+                assertTrue("Live shader id=9 missing glitch detection", liveMod.contains("uEffectType[i] == 9"))
+            }
+        }
     }
 }

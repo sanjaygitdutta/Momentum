@@ -95,11 +95,18 @@ import java.util.concurrent.Executors
 class CameraCaptureHandle {
     internal var videoCapture: VideoCapture<Recorder>? = null
     internal var activeRecording: Recording? = null
+    internal var unavailableReason: String? = null
     private var contextRef: android.content.Context? = null
 
     internal fun attach(context: android.content.Context, capture: VideoCapture<Recorder>) {
         contextRef = context.applicationContext
         videoCapture = capture
+        unavailableReason = null
+    }
+
+    internal fun markUnavailable(reason: String) {
+        videoCapture = null
+        unavailableReason = reason
     }
 
     fun startRecording(
@@ -111,7 +118,7 @@ class CameraCaptureHandle {
         val ctx = contextRef
         val vc = videoCapture
         if (ctx == null || vc == null) {
-            onError("Camera not ready — grant Camera permission or import a Gallery video")
+            onError(unavailableReason ?: "Camera still initializing — wait 1 second or tap Retry Camera")
             return
         }
         val outDir = File(ctx.filesDir, "recordings").apply { mkdirs() }
@@ -362,6 +369,8 @@ fun LiveVfxViewport(
                         } else {
                             provider.unbindAll()
                             provider.bindToLifecycle(lifecycleOwner, selector, preview)
+                            val why = tier2.exceptionOrNull()?.localizedMessage?.take(70) ?: "stream limit"
+                            cameraCaptureHandle?.markUnavailable("Video recorder busy on this lens ($why) — try Flip Camera")
                         }
                     }
                 }.onFailure { err ->

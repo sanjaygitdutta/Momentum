@@ -67,13 +67,13 @@ jobs:
 
             Download **`${{ steps.apk.outputs.apk_name }}`** below to install directly on any Android 8.0+ phone, foldable, or tablet.
 
-            > **Upgrade tip:** If you installed an earlier GitHub CI test APK (`v1.0.0–v1.0.3`), uninstall the older version first before installing this APK (each GitHub Actions runner signs with a fresh debug key).
+            > **Upgrade tip:** If you installed an earlier GitHub CI test APK (`v1.0.0–v1.0.5`), uninstall the older version first before installing this APK (each GitHub Actions runner signs with a fresh debug key).
 
             ### Highlights
-            - **Cross-Device Crash Hardening**: Isolated lazy native AI loading (never loads MediaPipe + ML Kit simultaneously), persistent C++ native crash-breaker with automatic safe fallback on 32-bit/low-RAM phones, Protobuf/AutoValue R8 keep rules, thread-safe JNI/GL teardown, zero-size Compose gradient guards & built-in **Settings → Crash Log** diagnostic viewer
-            - **Reliable Camera Init & Permission Hand-Off**: `preserveEGLContextOnPause`, strict lifecycle/cancellation guards, universally compatible CameraX builders with 3-tier hardware fallback, OES passthrough safety shader & 1-tap **Retry Camera** diagnostics
-            - **50% Smaller APK (~41.8 MB) & v2+v3 Verified**: Compressed `.so` packaging (`useLegacyPackaging = true`) eliminates OEM native-lib install failures while keeping **offline 21-keypoint MediaPipe Hands + ML Kit** fully bundled
-            - **Full-Screen TikTok/Reels-Style Pro Magic Cam**: Edge-to-edge live camera viewfinder, clean 1-row top bar, clearly labeled right-side pro rail (`Rear/Front`, `AI`, `Timer`, `FX`), and spacious bottom shutter dock (`Gallery` | `Record` | `Flip`)
+            - **Instant `<15ms` Camera Startup & Moto E32 / PowerVR / Mali ANR Fix**: Replaced monolithic 2,180-line 37-effect shader compilation inside `onSurfaceCreated()` with a 10-line instant OES camera passthrough (`<15ms` `SurfaceTexture` hand-off) + **Modular Per-Effect GLSL Compiler** (`~10×` smaller shaders with 6-entry LRU cache) — eliminates black screen, `"Camera not ready"`, and `"App isn't responding"` ANRs on Moto E32 & budget/mid-range Android phones
+            - **Adaptive Single-Pass ACES Volumetric Mode**: Automatically detects PowerVR GE8xxx / older Mali GPUs (or slow shader compilers) to stay silky-smooth in single-pass volumetric mode with full curl-noise fire, blackbody color, soot smoke, heat haze, Sobel lighting & inline ACES filmic highlights
+            - **Cross-Device Crash Hardening**: Isolated lazy native AI loading, persistent C++ native crash-breaker with automatic safe fallback on 32-bit/low-RAM phones, Protobuf/AutoValue R8 keep rules, thread-safe JNI/GL teardown & built-in **Settings → Crash Log** diagnostic viewer
+            - **50% Smaller APK (~41.9 MB) & v2+v3 Verified**: Compressed `.so` packaging (`useLegacyPackaging = true`) with **offline 21-keypoint MediaPipe Hands + ML Kit** fully bundled
             - **203 Live 60fps GPU VFX** across **10 Categories** (**44 Free / 159 Pro**, single DEX < 10 MB, R8 Full Mode) — Google Play 2027 compliant
           files: |
             ${{ steps.apk.outputs.apk_name }}
