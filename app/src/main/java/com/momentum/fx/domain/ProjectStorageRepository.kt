@@ -52,6 +52,7 @@ class ProjectStorageRepository(private val projectsDir: File) {
             put("breakingNewsLocation", project.breakingNewsLocation)
             put("groundScorchEnabled", project.groundScorchEnabled)
             put("cloneDuelMode", project.cloneDuelMode)
+            put("cameraBrightness", project.cameraBrightness.toDouble())
 
             put("clips", JSONArray().apply {
                 project.clips.forEach { clip ->
@@ -260,6 +261,7 @@ class ProjectStorageRepository(private val projectsDir: File) {
                 breakingNewsLocation = json.optString("breakingNewsLocation", "DOWNTOWN LIVE CAM"),
                 groundScorchEnabled = json.optBoolean("groundScorchEnabled", true),
                 cloneDuelMode = json.optBoolean("cloneDuelMode", false),
+                cameraBrightness = json.optDouble("cameraBrightness", 0.42).toFloat().coerceIn(0f, 1f),
                 audioMix = audioMix,
                 exportConfig = exportConfig
             )

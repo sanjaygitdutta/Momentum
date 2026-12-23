@@ -142,6 +142,7 @@ fun DirectorStudioScreen(
     onExtendLayerDuration: (Long) -> Unit = {},
     onMatchLayerToFullVideo: () -> Unit = {},
     onUpdateLut: (ColorLutPreset) -> Unit,
+    onUpdateCameraBrightness: (Float) -> Unit = {},
     onUpdateHudMode: (CameraHudMode) -> Unit = {},
     onUpdateBreakingNews: (String, String) -> Unit = { _, _ -> },
     onToggleGroundScorch: () -> Unit = {},
@@ -352,6 +353,7 @@ fun DirectorStudioScreen(
         project.hudMode,
         project.groundScorchEnabled,
         project.cloneDuelMode,
+        project.cameraBrightness,
         uiState.splitComparePosition,
         uiState.playheadMs
     ) {
@@ -361,6 +363,7 @@ fun DirectorStudioScreen(
             hudMode = project.hudMode,
             groundScorchEnabled = project.groundScorchEnabled,
             cloneDuelMode = project.cloneDuelMode,
+            cameraBrightness = project.cameraBrightness,
             splitPosition = uiState.splitComparePosition,
             timeSec = uiState.playheadMs / 1000f
         )
@@ -1046,6 +1049,7 @@ fun DirectorStudioScreen(
                                 CompactSliderRow("Intensity", layer.intensity, accent, 0.2f..1.0f) { v -> onUpdateLayer { it.copy(intensity = v) } }
                                 CompactSliderRow("Glow Spill", layer.glowSpill, accent, 0f..1.0f) { v -> onUpdateLayer { it.copy(glowSpill = v) } }
                                 CompactSliderRow("Cam Shake", layer.cameraShake, accent, 0f..1.0f) { v -> onUpdateLayer { it.copy(cameraShake = v) } }
+                                CompactSliderRow("Brighten", project.cameraBrightness, Color(0xFFFFD54F), 0f..1.0f) { v -> onUpdateCameraBrightness(v) }
                             }
                         }
                     }
@@ -1106,6 +1110,10 @@ fun DirectorStudioScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Video Brightness & Clarity (Baked Into Export!)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            CompactSliderRow("Brighten", project.cameraBrightness, Color(0xFFFFD54F), 0f..1.0f) { v ->
+                                onUpdateCameraBrightness(v)
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,

@@ -95,6 +95,7 @@ private class MomentumGlShaderProgram(
     private var locGroundScorch = -1
     private var locCloneDuel = -1
     private var locHasMask = -1
+    private var locCameraBrightness = -1
     private var locSplitPos = -1
     private var locLayerCount = -1
     private var locGravity = -1
@@ -137,6 +138,7 @@ private class MomentumGlShaderProgram(
         locGroundScorch = GLES30.glGetUniformLocation(programId, "uGroundScorch")
         locCloneDuel = GLES30.glGetUniformLocation(programId, "uCloneDuel")
         locHasMask = GLES30.glGetUniformLocation(programId, "uHasMask")
+        locCameraBrightness = GLES30.glGetUniformLocation(programId, "uCameraBrightness")
         locSplitPos = GLES30.glGetUniformLocation(programId, "uSplitPos")
         locLayerCount = GLES30.glGetUniformLocation(programId, "uLayerCount")
         locGravity = GLES30.glGetUniformLocation(programId, "uGravity")
@@ -292,6 +294,7 @@ private class MomentumGlShaderProgram(
         GLES30.glUniform1i(locGroundScorch, if (project.groundScorchEnabled) 1 else 0)
         GLES30.glUniform1i(locCloneDuel, if (project.cloneDuelMode) 1 else 0)
         GLES30.glUniform1i(locHasMask, if (hasExportMask) 1 else 0)
+        GLES30.glUniform1f(locCameraBrightness, project.cameraBrightness.coerceIn(0f, 1f))
         GLES30.glUniform1f(locSplitPos, splitPos)
         GLES30.glUniform2f(locGravity, 0f, 1f)
         GLES30.glUniform2f(locWorldShift, 0f, 0f)

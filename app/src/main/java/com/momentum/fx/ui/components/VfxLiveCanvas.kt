@@ -192,6 +192,7 @@ fun LiveVfxViewport(
     var viewportSize by remember { mutableStateOf(IntSize(1080, 1920)) }
     var exoPlayerRef by remember { mutableStateOf<ExoPlayer?>(null) }
     var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
+    var boundCameraRef by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
     val visionExecutor = remember { Executors.newSingleThreadExecutor() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
@@ -267,6 +268,25 @@ fun LiveVfxViewport(
         }
         onDispose {
             gyroTracker?.stop()
+        }
+    }
+
+    // Hardware CameraX Auto-Exposure lift so user's face & room stay bright & crystal-clear indoors!
+    LaunchedEffect(boundCameraRef, renderParams.cameraBrightness) {
+        val cam = boundCameraRef ?: return@LaunchedEffect
+        runCatching {
+            val expState = cam.cameraInfo.exposureState
+            if (expState.isExposureCompensationSupported) {
+                val targetEv = when {
+                    renderParams.cameraBrightness <= 0.05f -> 0f
+                    renderParams.cameraBrightness <= 0.55f -> 0.85f
+                    else -> 1.65f
+                }
+                val step = expState.exposureCompensationStep.toFloat().coerceAtLeast(0.1f)
+                val range = expState.exposureCompensationRange
+                val idx = kotlin.math.round(targetEv / step).toInt().coerceIn(range.lower, range.upper)
+                cam.cameraControl.setExposureCompensationIndex(idx)
+            }
         }
     }
 
@@ -393,8 +413,9 @@ fun LiveVfxViewport(
                     val tier1 = runCatching {
                         provider.bindToLifecycle(lifecycleOwner, selector, preview, imageAnalysis, videoCapture)
                     }
-                    if (tier1.isSuccess) {
+                    val boundCam = if (tier1.isSuccess) {
                         cameraCaptureHandle?.attach(context, videoCapture)
+                        tier1.getOrNull()
                     } else {
                         provider.unbindAll()
                         val tier2 = runCatching {
@@ -402,11 +423,18 @@ fun LiveVfxViewport(
                         }
                         if (tier2.isSuccess) {
                             cameraCaptureHandle?.attach(context, videoCapture)
+                            tier2.getOrNull()
                         } else {
                             provider.unbindAll()
-                            provider.bindToLifecycle(lifecycleOwner, selector, preview)
+                            val cam3 = provider.bindToLifecycle(lifecycleOwner, selector, preview)
                             val why = tier2.exceptionOrNull()?.localizedMessage?.take(70) ?: "stream limit"
                             cameraCaptureHandle?.markUnavailable("Video recorder busy on this lens ($why) — try Flip Camera")
+                            cam3
+                        }
+                    }
+                    mainHandler.post {
+                        if (!cancelled) {
+                            boundCameraRef = boundCam
                         }
                     }
                 }.onFailure { err ->
@@ -423,6 +451,7 @@ fun LiveVfxViewport(
 
         onDispose {
             cancelled = true
+            boundCameraRef = null
             runCatching { providerRef?.unbindAll() }
         }
     }

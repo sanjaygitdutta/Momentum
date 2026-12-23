@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -105,6 +106,7 @@ fun QuickMagicScreen(
     onScaleRotate: (Float, Float) -> Unit,
     onUpdateLayer: ((VfxLayer) -> VfxLayer) -> Unit,
     onSetPlacementScope: (VfxPlacementScope) -> Unit = {},
+    onCycleBrightness: () -> Unit = {},
     onUpdateLut: (ColorLutPreset) -> Unit,
     onUpdateHudMode: (CameraHudMode) -> Unit = {},
     onToggleAiTracking: () -> Unit = {},
@@ -195,6 +197,7 @@ fun QuickMagicScreen(
         uiState.activeProject.hudMode,
         uiState.activeProject.groundScorchEnabled,
         uiState.activeProject.cloneDuelMode,
+        uiState.activeProject.cameraBrightness,
         uiState.playheadMs
     ) {
         VfxRenderParams(
@@ -203,6 +206,7 @@ fun QuickMagicScreen(
             hudMode = uiState.activeProject.hudMode,
             groundScorchEnabled = uiState.activeProject.groundScorchEnabled,
             cloneDuelMode = uiState.activeProject.cloneDuelMode,
+            cameraBrightness = uiState.activeProject.cameraBrightness,
             splitPosition = 1.0f,
             timeSec = uiState.playheadMs / 1000f
         )
@@ -319,7 +323,7 @@ fun QuickMagicScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .background(Brush.verticalGradient(listOf(Color(0xBB05070D), Color.Transparent)))
+                .background(Brush.verticalGradient(listOf(Color(0x6605070D), Color.Transparent)))
                 .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -428,6 +432,18 @@ fun QuickMagicScreen(
                     active = false,
                     accent = MomentumColors.NeonCyan,
                     onClick = { useFrontCamera = !useFrontCamera }
+                )
+                val camBright = uiState.activeProject.cameraBrightness
+                CameraSideTool(
+                    icon = Icons.Rounded.WbSunny,
+                    label = when {
+                        camBright >= 0.65f -> "Bright+"
+                        camBright >= 0.20f -> "Clear"
+                        else -> "Raw"
+                    },
+                    active = camBright >= 0.20f,
+                    accent = Color(0xFFFFD54F),
+                    onClick = onCycleBrightness
                 )
                 CameraSideTool(
                     icon = Icons.Rounded.AutoFixHigh,
@@ -553,7 +569,7 @@ fun QuickMagicScreen(
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .background(
-                    Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC04060B), Color(0xF504060B)))
+                    Brush.verticalGradient(listOf(Color.Transparent, Color(0x5504060B), Color(0xAA04060B)))
                 )
                 .navigationBarsPadding()
                 .padding(bottom = 18.dp, top = 16.dp),

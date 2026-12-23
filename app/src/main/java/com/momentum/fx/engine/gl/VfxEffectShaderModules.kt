@@ -122,26 +122,27 @@ FireballSample fxPalmFireballPhysical(
         fireEmit += blackbodyFire(0.46, col, col2) * lensHalo;
     }
 
-    // === 2. REAL BEER-LAMBERT OPAQUE DARK SOOT SMOKE PLUME (ONLY above palm!) ===
-    if (gy > -0.02 && gy < 0.82 && abs(gx) < 0.38) {
+    // === 2. LIGHT TRANSLUCENT WARM HEAT HAZE (NEVER paints dark black smoke over user's face!) ===
+    if (gy > 0.02 && gy < 0.72 && abs(gx) < 0.32) {
         vec2 smokeP = vec2(gx * 0.88 + bend * 0.48, gy - 0.04);
         vec2 smokeCurl = curlNoise(smokeP * 4.2 + vec2(0.0, -t * 1.75));
         vec2 smokeAdv = smokeP + smokeCurl * (0.055 + 0.095 * smoothstep(0.0, 0.58, smokeP.y));
 
-        float smokeRise = smoothstep(0.01, 0.19, smokeAdv.y) * smoothstep(0.72, 0.14, smokeAdv.y);
-        float smokeWidth = mix(0.13, 0.29, smoothstep(0.04, 0.60, smokeAdv.y));
-        float smokeRad = smoothstep(smokeWidth, smokeWidth * 0.18, abs(smokeAdv.x));
+        float smokeRise = smoothstep(0.04, 0.22, smokeAdv.y) * smoothstep(0.62, 0.18, smokeAdv.y);
+        float smokeWidth = mix(0.11, 0.22, smoothstep(0.04, 0.54, smokeAdv.y));
+        float smokeRad = smoothstep(smokeWidth, smokeWidth * 0.20, abs(smokeAdv.x));
         float smokeFbm = fbm2(smokeAdv * vec2(6.5, 5.2) + vec2(0.0, -t * 2.25));
-        float smokeBillow = smoothstep(0.30, 0.78, smokeFbm) * smokeRise * smokeRad;
+        float smokeBillow = smoothstep(0.42, 0.82, smokeFbm) * smokeRise * smokeRad;
 
-        float smolderBoost = mix(1.30, 0.84, clamp((ign - 0.38) / 0.70, 0.0, 1.0));
-        float smokeAlpha = clamp(smokeBillow * 0.64 * smolderBoost * (1.0 - flameDensity * 0.78), 0.0, 0.68);
+        float smolderBoost = mix(1.20, 0.75, clamp((ign - 0.38) / 0.70, 0.0, 1.0));
+        // Subtle warm translucent wisps only (max 16%) so the user's face & background stay 100% clear!
+        float smokeAlpha = clamp(smokeBillow * 0.16 * smolderBoost * (1.0 - flameDensity * 0.85), 0.0, 0.16);
 
         float distFromCore = length(vec2(gx, gy - 0.06));
-        float underLight = exp(-distFromCore * 4.0) * (0.55 + 0.45 * smokeFbm) * flicker * ign;
-        vec3 darkSoot = vec3(0.042, 0.038, 0.044);
-        vec3 underLitTint = blackbodyFire(0.44, col, col2) * 0.74;
-        res.smokeRgb = mix(darkSoot, underLitTint, clamp(underLight * 0.88, 0.0, 0.82));
+        float underLight = exp(-distFromCore * 3.4) * (0.60 + 0.40 * smokeFbm) * flicker * ign;
+        vec3 warmHaze = vec3(0.18, 0.14, 0.12);
+        vec3 underLitTint = blackbodyFire(0.48, col, col2) * 0.82;
+        res.smokeRgb = mix(warmHaze, underLitTint, clamp(underLight * 0.92, 0.25, 0.90));
         res.smokeAlpha = smokeAlpha;
     }
 
@@ -265,10 +266,10 @@ FireballSample fxFullBodyInferno(
         sparks += blackbodyFire(0.88 - life * 0.5, col, col2) * sDot * 1.6 * fade;
     }
 
-    // Subtle rising soot smoke above blazing shoulders/head
-    float smokeField = smoothstep(0.22, 0.75, sourceField) * smoothstep(0.35, 0.78, turbA) * (1.0 - density * 0.82);
-    res.smokeRgb = mix(vec3(0.04, 0.038, 0.044), blackbodyFire(0.42, col, col2) * 0.6, 0.45 * flicker);
-    res.smokeAlpha = clamp(smokeField * 0.48, 0.0, 0.52);
+    // Subtle warm translucent shimmer above shoulders (never darkens user's face!)
+    float smokeField = smoothstep(0.32, 0.80, sourceField) * smoothstep(0.42, 0.82, turbA) * (1.0 - density * 0.86);
+    res.smokeRgb = mix(vec3(0.18, 0.14, 0.12), blackbodyFire(0.46, col, col2) * 0.75, 0.65 * flicker);
+    res.smokeAlpha = clamp(smokeField * 0.14, 0.0, 0.15);
     res.flameAlpha = clamp(density * 0.85, 0.0, 0.88);
     res.fireRgb = emit + sparks;
     res.bloomMask = clamp(smoothstep(0.66, 0.96, temperature) * density * 0.78, 0.0, 1.0);
@@ -312,12 +313,12 @@ FireballSample fxBackgroundInferno(
     float temperature = clamp(rawTemp, 0.0, 1.0);
     float density = smoothstep(0.14, 0.56, temperature);
 
-    // Upper billowing dark war-zone smoke rolling above the inferno wall
-    float smokeBand = smoothstep(flameReach * 0.25, flameReach * 0.85, h) * smoothstep(1.05, flameReach * 0.45, h);
+    // Warm glowing upper haze above the background inferno (keeps background readable, never blacked out!)
+    float smokeBand = smoothstep(flameReach * 0.30, flameReach * 0.85, h) * smoothstep(1.05, flameReach * 0.48, h);
     float smokeTex = fbm2(adv * vec2(2.4, 1.9) + vec2(0.0, -t * 1.35));
-    float smokeA = clamp(smoothstep(0.28, 0.78, smokeTex) * smokeBand * 0.68 * (1.0 - density * 0.72), 0.0, 0.70);
-    float underGlow = exp(-max(h - flameReach * 0.45, 0.0) * 3.2) * flicker;
-    res.smokeRgb = mix(vec3(0.045, 0.036, 0.042), blackbodyFire(0.45, col, col2) * 0.68, clamp(underGlow * 0.85, 0.0, 0.8));
+    float smokeA = clamp(smoothstep(0.36, 0.82, smokeTex) * smokeBand * 0.22 * (1.0 - density * 0.78), 0.0, 0.22);
+    float underGlow = exp(-max(h - flameReach * 0.45, 0.0) * 2.8) * flicker;
+    res.smokeRgb = mix(vec3(0.16, 0.12, 0.10), blackbodyFire(0.48, col, col2) * 0.78, clamp(underGlow * 0.90, 0.30, 0.88));
     res.smokeAlpha = smokeA;
 
     // 16 Full-Scene Rising Wildfire Embers

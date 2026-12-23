@@ -507,10 +507,10 @@ object VfxShaderSource {
             if (uHasTrail == 1) {
                 vec2 trailUv = vec2(clamp(finalScreenUv.x, 0.002, 0.998), 1.0 - clamp(finalScreenUv.y, 0.002, 0.998));
                 vec4 trailSample = texture(uTrailTex, trailUv);
-                float trailSmoke = clamp(trailSample.a * 0.56, 0.0, 0.62);
-                vec3 trailSoot = mix(vec3(0.045, 0.04, 0.042), trailSample.rgb * 0.65, clamp(dot(trailSample.rgb, vec3(0.4)), 0.0, 0.65));
+                float trailSmoke = clamp(trailSample.a * 0.14, 0.0, 0.15);
+                vec3 trailSoot = mix(vec3(0.18, 0.14, 0.12), trailSample.rgb * 0.85, clamp(dot(trailSample.rgb, vec3(0.45)), 0.25, 0.85));
                 composed = mix(composed, trailSoot, trailSmoke);
-                composed += trailSample.rgb * 0.88;
+                composed += trailSample.rgb * 0.82;
                 vfxBloomMask = max(vfxBloomMask, clamp(dot(trailSample.rgb, vec3(0.35, 0.50, 0.15)) * 1.15, 0.0, 0.85));
             }
             """.trimIndent()
@@ -540,10 +540,10 @@ object VfxShaderSource {
                     float bodyRelight = (mEdge * 1.25 + maskSample * 0.25 + 0.16) * glowSpill * weight * fb.flicker;
                     composed += (composed * warmGlowCol * 1.45 + warmGlowCol * 0.14) * bodyRelight * 0.42;
 
-                    float finalSmokeA = clamp(fb.smokeAlpha * weight, 0.0, 0.65);
+                    float finalSmokeA = clamp(fb.smokeAlpha * weight, 0.0, 0.16);
                     composed = mix(composed, fb.smokeRgb, finalSmokeA);
                     vec3 emissive = fb.fireRgb * weight;
-                    composed = composed + emissive * (1.0 - composed * 0.22);
+                    composed = composed + emissive * (1.0 - composed * 0.18);
                     vfxBloomMask = max(vfxBloomMask, fb.bloomMask * weight);
                     continue;
                 } else if (scope == 2 || scope == 3) {
@@ -560,13 +560,13 @@ object VfxShaderSource {
                         : 0.0;
                     vec3 rimCol = blackbodyFire(0.58, col, col2);
 
-                    float bgSmokeA = clamp(bgFb.smokeAlpha * weight * bgVisibility, 0.0, 0.74);
+                    float bgSmokeA = clamp(bgFb.smokeAlpha * weight * bgVisibility, 0.0, 0.22);
                     composed = mix(composed, bgFb.smokeRgb, bgSmokeA);
                     vec3 bgFire = bgFb.fireRgb * weight * bgVisibility;
-                    composed = composed + bgFire * (1.0 - composed * 0.22);
-                    // Wrap cinema orange backlight onto foreground silhouette edges & warm bounce onto subject
+                    composed = composed + bgFire * (1.0 - composed * 0.18);
+                    // Wrap cinema orange backlight onto foreground silhouette edges & warm bounce onto subject so user stands out brightly!
                     composed += rimCol * personRim * (0.65 + 0.65 * glowSpill) * weight * bgFb.flicker * 1.15;
-                    composed += composed * rimCol * personFg * glowSpill * weight * bgFb.flicker * 0.26;
+                    composed += (composed * rimCol * 0.34 + vec3(0.05, 0.04, 0.03)) * personFg * weight;
                     vfxBloomMask = max(vfxBloomMask, bgFb.bloomMask * weight * max(bgVisibility, personRim * 0.8));
 
                     if (scope == 3) {
@@ -575,8 +575,8 @@ object VfxShaderSource {
                             localP * 0.85, lt * 1.12, col, col2, gDirGlobal, uHandVel, uIgnition
                         );
                         float frontWeight = weight * 0.78;
-                        composed = mix(composed, frontFb.smokeRgb, clamp(frontFb.smokeAlpha * frontWeight * 0.5, 0.0, 0.45));
-                        composed = composed + frontFb.fireRgb * frontWeight * (1.0 - composed * 0.26);
+                        composed = mix(composed, frontFb.smokeRgb, clamp(frontFb.smokeAlpha * frontWeight * 0.4, 0.0, 0.14));
+                        composed = composed + frontFb.fireRgb * frontWeight * (1.0 - composed * 0.22);
                         vfxBloomMask = max(vfxBloomMask, frontFb.bloomMask * frontWeight);
                     }
                     continue;
@@ -590,21 +590,21 @@ object VfxShaderSource {
                 float gxPalm = dot(localP, rightDirGlobal);
                 float gyPalm = dot(localP, upDirGlobal);
                 float contactDist = length(vec2(gxPalm * 0.82, (gyPalm + 0.092) * 2.35));
-                float shadowAmt = (scope == 4) ? 0.36 : 0.24;
-                float palmShadow = exp(-contactDist * 7.2) * shadowAmt * weight;
+                float shadowAmt = (scope == 4) ? 0.20 : 0.07;
+                float palmShadow = exp(-contactDist * 7.5) * shadowAmt * weight;
                 composed *= (1.0 - palmShadow);
 
                 // === HOLLYWOOD SHADOW-AWARE FINGER RIM & WIDE ROOM/SHIRT RELIGHTING ===
                 float spillDist = length(localP);
-                if (glowSpill > 0.01 && spillDist < 1.15) {
-                    vec3 warmRoomLight = mix(vec3(1.0, 0.44, 0.08), col, 0.42);
-                    // 1) Wide ambient flickering light pool across shirts, walls & room behind the fire!
-                    float wideFalloff = exp(-spillDist * 1.95) * glowSpill * weight * fb.flicker * clamp(uIgnition, 0.5, 1.3);
-                    vec3 roomBounce = composed * (warmRoomLight * 1.65) + warmRoomLight * 0.16;
-                    composed += roomBounce * wideFalloff * 0.34;
+                if (glowSpill > 0.01 && spillDist < 1.25) {
+                    vec3 warmRoomLight = mix(vec3(1.0, 0.48, 0.12), col, 0.40);
+                    // 1) Wide ambient flickering light pool lighting up user's face, shirt & background brightly!
+                    float wideFalloff = exp(-spillDist * 1.75) * glowSpill * weight * fb.flicker * clamp(uIgnition, 0.5, 1.3);
+                    vec3 roomBounce = composed * (warmRoomLight * 1.65) + warmRoomLight * 0.20;
+                    composed += roomBounce * wideFalloff * 0.36;
 
-                    // 2) Tight dramatic dark-finger silhouette rim & warm subsurface palm lighting!
-                    if (spillDist < 0.72) {
+                    // 2) Tight dramatic finger silhouette rim & warm subsurface palm lighting!
+                    if (spillDist < 0.76) {
                         vec2 stepPx = vec2(2.4) / max(uResolution, vec2(1.0));
                         vec2 dTexX = screenDeltaToTexDelta(vec2(stepPx.x, 0.0));
                         vec2 dTexY = screenDeltaToTexDelta(vec2(0.0, stepPx.y));
@@ -619,10 +619,10 @@ object VfxShaderSource {
                         vec2 gradDir = (length(surfGrad) > 0.0005) ? normalize(surfGrad) : dirToFire;
                         float facing = clamp(dot(gradDir, dirToFire) * 0.5 + 0.5, 0.0, 1.0);
 
-                        float nearFalloff = exp(-spillDist * 4.2) * glowSpill * weight * fb.flicker * clamp(uIgnition, 0.5, 1.3);
-                        vec3 skinFireLight = mix(vec3(1.0, 0.38, 0.05), col, 0.36);
-                        float shadowSafeLift = 0.34 + 0.66 * sqrt(max(baseLuma, 0.04));
-                        composed += skinFireLight * nearFalloff * (0.28 + 0.98 * edgeStrength * facing) * shadowSafeLift * 0.58;
+                        float nearFalloff = exp(-spillDist * 4.0) * glowSpill * weight * fb.flicker * clamp(uIgnition, 0.5, 1.3);
+                        vec3 skinFireLight = mix(vec3(1.0, 0.42, 0.08), col, 0.35);
+                        float shadowSafeLift = 0.38 + 0.62 * sqrt(max(baseLuma, 0.05));
+                        composed += skinFireLight * nearFalloff * (0.30 + 0.98 * edgeStrength * facing) * shadowSafeLift * 0.56;
                     }
                 }
 
@@ -630,13 +630,12 @@ object VfxShaderSource {
                     ? mix(1.0, 0.12, smoothstep(0.26, 0.74, maskSample))
                     : 1.0;
 
-                float finalSmokeA = clamp(fb.smokeAlpha * weight * depthWeight, 0.0, 0.72);
+                float finalSmokeA = clamp(fb.smokeAlpha * weight * depthWeight, 0.0, 0.16);
                 composed = mix(composed, fb.smokeRgb, finalSmokeA);
 
-                // Semi-transparent optical gas blending (preserves turbulent flame filaments & finger visibility through wisps!)
+                // Luminance-preserving optical gas blend: NEVER darkens the user's hand, face, or background behind wisps!
                 vec3 emissive = fb.fireRgb * weight * depthWeight;
-                float opticalMix = clamp(fb.flameAlpha * weight * depthWeight * 0.45, 0.0, 0.52);
-                composed = composed * (1.0 - opticalMix * 0.42) + emissive * (1.0 - composed * 0.22);
+                composed = composed + emissive * (1.0 - composed * 0.20);
                 vfxBloomMask = max(vfxBloomMask, fb.bloomMask * weight * depthWeight);
                 continue;
             }
@@ -719,6 +718,7 @@ uniform int uHudMode;
 uniform int uGroundScorch;
 uniform int uCloneDuel;
 uniform int uHasMask;
+uniform float uCameraBrightness;
 uniform float uSplitPos;
 uniform int uLayerCount;
 
@@ -804,6 +804,20 @@ $screenDeltaHelper
 
 $fireballPhysicsHelpers
 
+vec3 liftCameraClarity(vec3 c, float boost) {
+    float b = clamp(boost, 0.0, 1.0);
+    if (b <= 0.005 || uHasVideo == 0) return c;
+    // Photographic shadow & indoor-face recovery: brightens dark skin & room cleanly without washing out blacks or highlights!
+    float gamma = mix(1.0, 0.58, b);
+    vec3 lifted = pow(max(c, vec3(0.0001)), vec3(gamma));
+    float lum = dot(lifted, vec3(0.299, 0.587, 0.114));
+    // Protect bright highlights (>0.65) while lifting dark/midtone faces & rooms cleanly
+    float midGain = mix(1.0 + b * 0.26, 1.0 + b * 0.04, smoothstep(0.55, 0.95, lum));
+    vec3 bright = clamp(lifted * midGain, 0.0, 1.0);
+    float bLum = dot(bright, vec3(0.299, 0.587, 0.114));
+    return clamp(mix(vec3(bLum), bright, 1.0 + b * 0.14), 0.0, 1.0);
+}
+
 vec3 applyColorLut(vec3 c, int lutId) {
     if (lutId == 0) return c;
     float luma = dot(c, vec3(0.299, 0.587, 0.114));
@@ -866,7 +880,8 @@ void main() {
 
     vec3 rawColor = sampleSource(screenUv, texUv);
     $sampleBaseSnippet
-    vec3 graded = applyColorLut(baseColor, uLutId);
+    vec3 clearBase = liftCameraClarity(baseColor, uCameraBrightness);
+    vec3 graded = applyColorLut(clearBase, uLutId);
 
     vec3 composed = graded;
     float baseLuma = dot(graded, vec3(0.299, 0.587, 0.114));

@@ -323,12 +323,17 @@ class VisionAndViralFeaturesTest {
         assertTrue(VfxShaderSource.FRAGMENT_SHADER_PASSTHROUGH_OES.contains("samplerExternalOES"))
         assertTrue(VfxShaderSource.FRAGMENT_SHADER_PASSTHROUGH_OES.contains("uniform int uHasVideo"))
 
-        // Single-effect Fireball shader should be drastically smaller than the full 37-effect shader
+        // Single-effect Fireball (3 placement modes) & Lightning shaders should be drastically smaller than the full 37-effect shader
         val fullLive = VfxShaderSource.buildFragmentShader(useExternalOes = true)
         val fireballOnly = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = setOf(0))
+        val lightningOnly = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = setOf(1))
         assertTrue(
-            "Expected fireball modular shader (${fireballOnly.length}) < 40% of full shader (${fullLive.length})",
-            fireballOnly.length < (fullLive.length * 0.40).toInt()
+            "Expected fireball modular shader (${fireballOnly.length}) < 45% of full shader (${fullLive.length})",
+            fireballOnly.length < (fullLive.length * 0.45).toInt()
+        )
+        assertTrue(
+            "Expected lightning modular shader (${lightningOnly.length}) < 30% of full shader (${fullLive.length})",
+            lightningOnly.length < (fullLive.length * 0.30).toInt()
         )
         assertTrue(fireballOnly.contains("FireballSample fxPalmFireballPhysical"))
         assertTrue(fireballOnly.contains("directAces"))
@@ -372,6 +377,8 @@ class VisionAndViralFeaturesTest {
         val fireExport = VfxShaderSource.buildFragmentShader(useExternalOes = false, activeEffectIds = setOf(0))
         listOf(fireLive, fireExport).forEach { src ->
             assertTrue(src.contains("uniform int uPlacementScope"))
+            assertTrue(src.contains("uniform float uCameraBrightness"))
+            assertTrue(src.contains("vec3 liftCameraClarity"))
             assertTrue(src.contains("fxFullBodyInferno"))
             assertTrue(src.contains("fxBackgroundInferno"))
             assertTrue(src.contains("roomBounce"))

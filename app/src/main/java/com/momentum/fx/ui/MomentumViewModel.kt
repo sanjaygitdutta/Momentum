@@ -635,6 +635,29 @@ class MomentumViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(activeProject = it.activeProject.copy(colorLut = lut)) }
     }
 
+    fun updateCameraBrightness(level: Float) {
+        val clamped = level.coerceIn(0f, 1f)
+        _uiState.update {
+            it.copy(activeProject = it.activeProject.copy(cameraBrightness = clamped))
+        }
+    }
+
+    fun cycleCameraBrightness() {
+        haptics.pulseTick()
+        _uiState.update { state ->
+            val cur = state.activeProject.cameraBrightness
+            val (next, label) = when {
+                cur < 0.20f -> 0.42f to "☀️ Clear Auto Light"
+                cur < 0.65f -> 0.82f to "☀️ Extra Bright (Low-Light Boost)"
+                else -> 0.0f to "Natural Camera Exposure"
+            }
+            state.copy(
+                activeProject = state.activeProject.copy(cameraBrightness = next),
+                statusBanner = label
+            )
+        }
+    }
+
     fun updateAudioMix(transform: (AudioMixConfig) -> AudioMixConfig) {
         _uiState.update {
             it.copy(activeProject = it.activeProject.copy(audioMix = transform(it.activeProject.audioMix)))

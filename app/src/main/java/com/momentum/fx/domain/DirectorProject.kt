@@ -204,6 +204,11 @@ data class DirectorProject(
     val breakingNewsLocation: String = "DOWNTOWN LIVE CAM",
     val groundScorchEnabled: Boolean = true,
     val cloneDuelMode: Boolean = false,
+    /**
+     * Studio Camera Clarity & Shadow Lift (0.0 = raw camera, 0.42 = clear balanced default, 0.85 = extra bright low-light).
+     * Keeps user's face, hands & background clearly visible alongside bright VFX!
+     */
+    val cameraBrightness: Float = 0.42f,
     val audioMix: AudioMixConfig = AudioMixConfig(),
     val exportConfig: ExportConfig = ExportConfig()
 ) {
