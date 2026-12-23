@@ -225,12 +225,30 @@ class SmartVisionTracker(
             ?.edit()?.putBoolean(KEY_MP_PROBE_PENDING, false)?.apply()
     }
 
+    private fun isAndroidGoLowRamDevice(ctx: Context): Boolean {
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        return am?.isLowRamDevice == true
+    }
+
+    private fun releaseHandLandmarkerLocked() {
+        runCatching { handLandmarker?.close() }
+        handLandmarker = null
+        handInitAttempted = false
+    }
+
+    private fun releaseSegmenterLocked() {
+        runCatching { segmenter?.close() }
+        segmenter = null
+        segInitAttempted = false
+        hasCachedNeuralMask = false
+    }
+
     private fun ensureSegmenter(): Segmenter? {
         if (isClosed) return null
         if (segInitAttempted) return segmenter
         segInitAttempted = true
         val ctx = appContext?.applicationContext ?: return null
-        if (isLowRam32BitDevice(ctx)) return null
+        if (isAndroidGoLowRamDevice(ctx)) return null
 
         val prefs = ctx.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
         if (prefs.getBoolean(KEY_SEG_DISABLED, false)) return null
@@ -249,6 +267,41 @@ class SmartVisionTracker(
             segmenter = null
         }
         return segmenter
+    }
+
+    /**
+     * Runs offline ML Kit Selfie Segmentation on an upright RGB/ARGB Bitmap (used by Studio playback
+     * and MP4 Video Export for real Full-Body Inferno & Background-Only Fire cutouts!).
+     */
+    fun segmentBitmapForMask(bitmap: Bitmap): ByteArray? = synchronized(nativeLock) {
+        if (isClosed || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
+        val seg = ensureSegmenter() ?: return null
+        return runCatching {
+            val inputImage = InputImage.fromBitmap(bitmap, 0)
+            val mask = Tasks.await(seg.process(inputImage), 260L, TimeUnit.MILLISECONDS)
+            if (!segFirstInferenceVerified) {
+                segFirstInferenceVerified = true
+                appContext?.applicationContext?.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
+                    ?.edit()?.putBoolean(KEY_SEG_PROBE_PENDING, false)?.apply()
+            }
+            val mw = mask.width
+            val mh = mask.height
+            val floatBuf = mask.buffer
+            if (mw <= 0 || mh <= 0) return@runCatching null
+            floatBuf.rewind()
+            for (oy in 0 until NEURAL_MASK_H) {
+                val sy = (((oy + 0.5f) / NEURAL_MASK_H) * mh).toInt().coerceIn(0, mh - 1)
+                for (ox in 0 until NEURAL_MASK_W) {
+                    val sx = (((ox + 0.5f) / NEURAL_MASK_W) * mw).toInt().coerceIn(0, mw - 1)
+                    val idx = sy * mw + sx
+                    val prob = if (idx * 4 + 3 < floatBuf.limit()) floatBuf.getFloat(idx * 4) else 0f
+                    neuralMaskBytes[oy * NEURAL_MASK_W + ox] =
+                        (prob.coerceIn(0f, 1f) * 255f).toInt().toByte()
+                }
+            }
+            hasCachedNeuralMask = true
+            neuralMaskBytes.copyOf()
+        }.getOrNull()
     }
 
     private fun ensureFaceDetector(): FaceDetector? {
@@ -335,7 +388,15 @@ class SmartVisionTracker(
         val uvRowStride = uPlane.rowStride
         val uvPixStride = uPlane.pixelStride
 
-        // 1) Run Neural Selfie Segmentation ONLY when Behind-Person depth masking is explicitly enabled!
+        // 1) Mutually-exclusive RAM isolation: never hold MediaPipe Hands + ML Kit Segmentation simultaneously!
+        val wantsHandTracker = mode == TrackingMode.AI_HAND_PALM || mode == TrackingMode.AI_TWO_HANDS
+        if (needPersonMask && !wantsHandTracker && handLandmarker != null) {
+            releaseHandLandmarkerLocked()
+        } else if (!needPersonMask && segmenter != null) {
+            releaseSegmenterLocked()
+        }
+
+        // Run Neural Selfie Segmentation ONLY when Full-Body / Background-Only / Wrap-Around masking is active!
         val mediaImage = image.image
         if (mediaImage != null && needPersonMask) {
             if (frameCounter % 2 == 0 || !hasCachedNeuralMask) {
@@ -375,8 +436,8 @@ class SmartVisionTracker(
             }
         }
 
-        // 2) PRIMARY PATH: Real MediaPipe 21-Keypoint Neural Hand Detection (isolated — never loads ML Kit unless needed!)
-        if (mode != TrackingMode.AI_FACE_EYES) {
+        // 2) PRIMARY PATH: Real MediaPipe 21-Keypoint Neural Hand Detection (isolated — ONLY when hand tracking active!)
+        if (wantsHandTracker) {
             val landmarker = ensureHandLandmarker()
             if (landmarker != null) {
                 val bmp = fillOrientedCroppedHandBitmap(
@@ -410,6 +471,23 @@ class SmartVisionTracker(
                     )
                 }
             }
+        }
+
+        // When running pure person-mask mode (Full Body / Background Only / Wrap Around), return mask cleanly without skin-blob drift!
+        if (!wantsHandTracker && mode != TrackingMode.AI_FACE_EYES) {
+            return VisionTrackingResult(
+                anchorX = smoothX,
+                anchorY = smoothY,
+                suggestedScale = smoothScale,
+                confidence = if (hasCachedNeuralMask) 0.9f else 0f,
+                gesture = DetectedGesture.NONE,
+                gestureImpulse = 0f,
+                maskWidth = NEURAL_MASK_W,
+                maskHeight = NEURAL_MASK_H,
+                personMaskBytes = if (hasCachedNeuralMask) neuralMaskBytes.copyOf() else ByteArray(NEURAL_MASK_W * NEURAL_MASK_H),
+                isNeuralMask = hasCachedNeuralMask,
+                isNeuralHandLock = false
+            )
         }
 
         // 3) EYE-LOCK OR SAFE PURE-KOTLIN FALLBACK (runs ML Kit Face Detector lazily ONLY when needed!)

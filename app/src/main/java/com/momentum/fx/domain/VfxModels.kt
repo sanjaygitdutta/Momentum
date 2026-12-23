@@ -75,6 +75,31 @@ enum class DepthLayerMode(val label: String, val sortOrder: Int) {
     IN_FRONT("In Front", 2)
 }
 
+/**
+ * Intuitive Cinema Target / Placement Scopes — lets creators choose EXACTLY where an effect lives:
+ *  - HAND_PALM: Focused on open palm/fingers with AI hand tracking + finger-rim bounce light
+ *  - FULL_BODY: AI person segmentation ignites the full body silhouette (shoulders, arms, aura)
+ *  - BACKGROUND_ONLY: Full-scene inferno/VFX strictly behind you with razor foreground cutout + rim backlight
+ *  - WRAP_AROUND: Volumetric depth wrapping flames & embers both behind and in front of your body
+ *  - FREE_OBJECT: Drag & pin freely onto any object, floor, table, or sky with surface contact shadow
+ */
+enum class VfxPlacementScope(
+    val shaderId: Int,
+    val label: String,
+    val shortLabel: String,
+    val defaultDepthMode: DepthLayerMode,
+    val defaultTrackingMode: TrackingMode
+) {
+    HAND_PALM(0, "Hand / Palm Only", "✋ Hand", DepthLayerMode.IN_FRONT, TrackingMode.AI_HAND_PALM),
+    FULL_BODY(1, "Full Body Aura", "🔥 Full Body", DepthLayerMode.IN_FRONT, TrackingMode.MANUAL_PIN),
+    BACKGROUND_ONLY(2, "Background Only", "🌆 Background", DepthLayerMode.BEHIND_PERSON, TrackingMode.MANUAL_PIN),
+    WRAP_AROUND(3, "Wrap Around You", "🌪️ Wrap", DepthLayerMode.WRAP_AROUND, TrackingMode.MANUAL_PIN),
+    FREE_OBJECT(4, "Free Place / Object", "🎯 Object", DepthLayerMode.IN_FRONT, TrackingMode.MANUAL_PIN);
+
+    val needsPersonMask: Boolean
+        get() = this == FULL_BODY || this == BACKGROUND_ONLY || this == WRAP_AROUND
+}
+
 enum class TrackingMode(val label: String, val shortLabel: String) {
     MANUAL_PIN("Manual Pin", "Pin"),
     AI_HAND_PALM("AI Palm Track", "Palm"),
@@ -235,6 +260,13 @@ data class VfxTemplate(
         cameraShake = defaultCameraShake,
         depthMode = defaultDepthMode,
         trackingMode = defaultTrackingMode,
+        placementScope = when {
+            defaultDepthMode == DepthLayerMode.BEHIND_PERSON -> VfxPlacementScope.BACKGROUND_ONLY
+            defaultDepthMode == DepthLayerMode.WRAP_AROUND -> VfxPlacementScope.WRAP_AROUND
+            defaultTrackingMode == TrackingMode.AI_HAND_PALM || defaultTrackingMode == TrackingMode.AI_TWO_HANDS ->
+                VfxPlacementScope.HAND_PALM
+            else -> VfxPlacementScope.FREE_OBJECT
+        },
         loopEffect = defaultLoopEffect
     )
 }

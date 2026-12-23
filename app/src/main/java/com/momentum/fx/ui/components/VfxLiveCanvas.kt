@@ -197,28 +197,61 @@ fun LiveVfxViewport(
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
     val visionTracker = remember(context) { SmartVisionTracker(context.applicationContext) }
 
+    val enableCameraState = androidx.compose.runtime.rememberUpdatedState(enableCamera)
     val aiEnabledState = androidx.compose.runtime.rememberUpdatedState(aiTrackingEnabled)
     val trackingModeState = androidx.compose.runtime.rememberUpdatedState(trackingMode)
     val needPersonMaskState = androidx.compose.runtime.rememberUpdatedState(needPersonMask)
     val onVisionTrackedState = androidx.compose.runtime.rememberUpdatedState(onVisionTracked)
     val onCameraStatusState = androidx.compose.runtime.rememberUpdatedState(onCameraStatusMessage)
     val viewportSizeState = androidx.compose.runtime.rememberUpdatedState(viewportSize)
+    val playbackMaskBusy = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
     val renderer = remember {
+        var selfRef: LiveVfxRenderer? = null
         LiveVfxRenderer(
             onSurfaceTextureReady = { st ->
                 mainHandler.post { surfaceTexture = st }
             },
             onGlDiagnostic = { diag ->
                 mainHandler.post { onCameraStatusState.value(diag) }
+            },
+            onRequestPlaybackMaskFrame = { bmp ->
+                if (!enableCameraState.value && needPersonMaskState.value && playbackMaskBusy.compareAndSet(false, true)) {
+                    runCatching {
+                        visionExecutor.execute {
+                            try {
+                                val maskBytes = visionTracker.segmentBitmapForMask(bmp)
+                                if (maskBytes != null) {
+                                    selfRef?.updatePersonMask(
+                                        width = SmartVisionTracker.NEURAL_MASK_W,
+                                        height = SmartVisionTracker.NEURAL_MASK_H,
+                                        bytes = maskBytes
+                                    )
+                                }
+                            } catch (_: Throwable) {
+                                // Keep Studio playback silky smooth on unsupported chipsets
+                            } finally {
+                                runCatching { bmp.recycle() }
+                                playbackMaskBusy.set(false)
+                            }
+                        }
+                    }.onFailure {
+                        runCatching { bmp.recycle() }
+                        playbackMaskBusy.set(false)
+                    }
+                } else {
+                    runCatching { bmp.recycle() }
+                }
             }
-        )
+        ).also { selfRef = it }
     }
 
-    LaunchedEffect(aiTrackingEnabled) {
-        if (!aiTrackingEnabled) {
+    LaunchedEffect(aiTrackingEnabled, needPersonMask) {
+        if (!aiTrackingEnabled && !needPersonMask) {
             renderer.clearPersonMask()
             renderer.updateHandPhysics(velocityX = 0f, velocityY = 0f, ignitionLevel = 1f)
+        } else if (!needPersonMask) {
+            renderer.clearPersonMask()
         }
     }
 
@@ -300,12 +333,13 @@ fun LiveVfxViewport(
                         .build()
                     imageAnalysis.setAnalyzer(visionExecutor) { imageProxy ->
                         try {
-                            if (!cancelled && aiEnabledState.value) {
+                            val wantMask = needPersonMaskState.value
+                            if (!cancelled && (aiEnabledState.value || wantMask)) {
                                 val vp = viewportSizeState.value
-                                val wantMask = needPersonMaskState.value
+                                val activeMode = if (aiEnabledState.value) trackingModeState.value else TrackingMode.MANUAL_PIN
                                 val result = visionTracker.analyzeImageProxy(
                                     image = imageProxy,
-                                    mode = trackingModeState.value,
+                                    mode = activeMode,
                                     mirrorHorizontal = useFrontCamera,
                                     viewportWidth = vp.width,
                                     viewportHeight = vp.height,
@@ -318,12 +352,14 @@ fun LiveVfxViewport(
                                         bytes = result.personMaskBytes
                                     )
                                 }
-                                renderer.updateHandPhysics(
-                                    velocityX = result.velocityX,
-                                    velocityY = result.velocityY,
-                                    ignitionLevel = result.ignitionLevel
-                                )
-                                onVisionTrackedState.value(result)
+                                if (aiEnabledState.value) {
+                                    renderer.updateHandPhysics(
+                                        velocityX = result.velocityX,
+                                        velocityY = result.velocityY,
+                                        ignitionLevel = result.ignitionLevel
+                                    )
+                                    onVisionTrackedState.value(result)
+                                }
                             }
                         } catch (_: Throwable) {
                             // Keep camera stream silky smooth even on unusual device formats

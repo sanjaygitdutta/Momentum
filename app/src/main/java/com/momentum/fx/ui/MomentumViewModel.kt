@@ -25,6 +25,7 @@ import com.momentum.fx.domain.VfxCatalog
 import com.momentum.fx.domain.VfxCategory
 import com.momentum.fx.domain.VfxKeyframe
 import com.momentum.fx.domain.VfxLayer
+import com.momentum.fx.domain.VfxPlacementScope
 import com.momentum.fx.domain.VfxTemplate
 import com.momentum.fx.domain.VoiceFxPreset
 import com.momentum.fx.domain.WorldCountryPalettes
@@ -498,6 +499,14 @@ class MomentumViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setSelectedLayerPlacementScope(scope: VfxPlacementScope) {
+        haptics.pulseTick()
+        updateSelectedLayer { it.withPlacementScope(scope) }
+        _uiState.update {
+            it.copy(statusBanner = "VFX Target: ${scope.label}")
+        }
+    }
+
     fun dragAnchor(deltaX: Float, deltaY: Float) {
         lastManualDragMs = System.currentTimeMillis()
         updateSelectedLayer { layer ->
@@ -629,6 +638,100 @@ class MomentumViewModel(application: Application) : AndroidViewModel(application
     fun updateAudioMix(transform: (AudioMixConfig) -> AudioMixConfig) {
         _uiState.update {
             it.copy(activeProject = it.activeProject.copy(audioMix = transform(it.activeProject.audioMix)))
+        }
+    }
+
+    fun importCustomMusic(uri: Uri) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val displayName = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                var resolvedName: String? = null
+                runCatching {
+                    app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            resolvedName = cursor.getString(0)
+                        }
+                    }
+                }
+                resolvedName
+                    ?.substringBeforeLast('.')
+                    ?.take(34)
+                    ?.ifBlank { null }
+                    ?: "Custom Music"
+            }
+            haptics.pulseSuccess()
+            _uiState.update { state ->
+                val cur = state.activeProject.audioMix
+                state.copy(
+                    activeProject = state.activeProject.copy(
+                        audioMix = cur.copy(
+                            bgmUriString = uri.toString(),
+                            bgmTrackName = displayName,
+                            bgmStartOffsetMs = 0L,
+                            bgmVolume = cur.bgmVolume.coerceAtLeast(0.55f)
+                        ),
+                        updatedAtEpochMs = System.currentTimeMillis()
+                    ),
+                    statusBanner = "🎵 Added music: $displayName"
+                )
+            }
+            saveCurrentDraft(silent = true)
+        }
+    }
+
+    fun clearCustomMusic() {
+        haptics.pulseTick()
+        _uiState.update { state ->
+            state.copy(
+                activeProject = state.activeProject.copy(
+                    audioMix = state.activeProject.audioMix.copy(
+                        bgmUriString = null,
+                        bgmTrackName = "None",
+                        bgmStartOffsetMs = 0L
+                    )
+                ),
+                statusBanner = "Removed custom music track"
+            )
+        }
+    }
+
+    fun attachRecordedVoiceover(file: java.io.File, durationSec: Int) {
+        haptics.pulseSuccess()
+        val label = "Voiceover (${durationSec.coerceAtLeast(1)}s)"
+        _uiState.update { state ->
+            state.copy(
+                activeProject = state.activeProject.copy(
+                    audioMix = state.activeProject.audioMix.copy(
+                        voiceoverUriString = Uri.fromFile(file).toString(),
+                        voiceoverDisplayName = label,
+                        voiceoverVolume = 1.0f
+                    ),
+                    updatedAtEpochMs = System.currentTimeMillis()
+                ),
+                statusBanner = "🎙️ Saved $label — synced & ready to export!"
+            )
+        }
+        saveCurrentDraft(silent = true)
+    }
+
+    fun clearVoiceover() {
+        haptics.pulseTick()
+        _uiState.update { state ->
+            state.copy(
+                activeProject = state.activeProject.copy(
+                    audioMix = state.activeProject.audioMix.copy(
+                        voiceoverUriString = null,
+                        voiceoverDisplayName = "None"
+                    )
+                ),
+                statusBanner = "Removed voiceover track"
+            )
         }
     }
 

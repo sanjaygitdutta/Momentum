@@ -1,5 +1,10 @@
 package com.momentum.fx.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,15 +36,19 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -58,6 +68,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,10 +79,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import com.momentum.fx.domain.AudioMixConfig
 import com.momentum.fx.domain.CameraHudMode
 import com.momentum.fx.domain.ClipTransition
@@ -80,8 +100,10 @@ import com.momentum.fx.domain.DirectorProject
 import com.momentum.fx.domain.TrackingMode
 import com.momentum.fx.domain.VfxCatalog
 import com.momentum.fx.domain.VfxLayer
+import com.momentum.fx.domain.VfxPlacementScope
 import com.momentum.fx.domain.VfxTemplate
 import com.momentum.fx.domain.VoiceFxPreset
+import com.momentum.fx.engine.audio.VoiceoverRecorder
 import com.momentum.fx.engine.gl.VfxRenderParams
 import com.momentum.fx.ui.MomentumUiState
 import com.momentum.fx.ui.components.CameraHudLiveOverlay
@@ -89,11 +111,18 @@ import com.momentum.fx.ui.components.LiveVfxViewport
 import com.momentum.fx.ui.components.NeonGradientButton
 import com.momentum.fx.ui.components.rememberAdaptiveLayoutSpec
 import com.momentum.fx.ui.theme.MomentumColors
+import kotlinx.coroutines.delay
+import java.io.File
 
 @Composable
 fun DirectorStudioScreen(
     uiState: MomentumUiState,
+    onBackHome: () -> Unit = {},
     onImportGalleryVideo: () -> Unit,
+    onImportCustomMusic: () -> Unit = {},
+    onClearCustomMusic: () -> Unit = {},
+    onVoiceoverRecorded: (File, Int) -> Unit = { _, _ -> },
+    onClearVoiceover: () -> Unit = {},
     onSelectClip: (String) -> Unit,
     onTrimClip: (Float, Float) -> Unit,
     onSplitClip: () -> Unit,
@@ -106,6 +135,7 @@ fun DirectorStudioScreen(
     onAddVfxLayer: (VfxTemplate) -> Unit,
     onRemoveLayer: (String) -> Unit,
     onUpdateLayer: ((VfxLayer) -> VfxLayer) -> Unit,
+    onSetPlacementScope: (VfxPlacementScope) -> Unit = {},
     onDragAnchor: (Float, Float) -> Unit,
     onScaleRotate: (Float, Float) -> Unit,
     onPinKeyframe: () -> Unit,
@@ -127,13 +157,182 @@ fun DirectorStudioScreen(
     onSaveDraft: () -> Unit,
     onOpenExport: () -> Unit
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val project = uiState.activeProject
     val accent = Color(uiState.activeAccentHex)
     val adaptive = rememberAdaptiveLayoutSpec()
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Clips, 1=VFX Layers, 2=HUD & LUT, 3=Audio & Voice
+    var activeTab by remember { mutableIntStateOf(1) } // 0=Clips, 1=VFX Layers, 2=HUD & LUT, 3=Audio & Voice
     var showAddVfxDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameInput by remember(project.title) { mutableStateOf(project.title) }
+
+    // Live Voiceover Recorder state
+    val voiceoverRecorder = remember(context) { VoiceoverRecorder(context.applicationContext) }
+    var isRecordingVoiceover by remember { mutableStateOf(false) }
+    var voiceoverSeconds by remember { mutableIntStateOf(0) }
+    var voiceoverStatusError by remember { mutableStateOf<String?>(null) }
+    var hasMicPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasMicPerm = granted
+        if (!granted) {
+            voiceoverStatusError = "Microphone permission needed to record voiceover"
+        }
+    }
+
+    fun startVoiceoverCapture() {
+        if (!hasMicPerm) {
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        voiceoverStatusError = null
+        voiceoverRecorder.startRecording()
+            .onSuccess {
+                isRecordingVoiceover = true
+                voiceoverSeconds = 0
+                onSetPlayhead(0L)
+                if (!uiState.isPlaying) onTogglePlay()
+            }
+            .onFailure { err ->
+                isRecordingVoiceover = false
+                voiceoverStatusError = "Mic busy (${err.localizedMessage ?: "retry"})"
+            }
+    }
+
+    fun stopVoiceoverCapture() {
+        val dur = voiceoverSeconds.coerceAtLeast(1)
+        val recorded = voiceoverRecorder.stopRecording()
+        isRecordingVoiceover = false
+        if (recorded != null) {
+            onVoiceoverRecorded(recorded, dur)
+        } else {
+            voiceoverStatusError = "Recording too short — hold & speak for at least 1 second"
+        }
+    }
+
+    LaunchedEffect(isRecordingVoiceover) {
+        if (isRecordingVoiceover) {
+            voiceoverSeconds = 0
+            while (isRecordingVoiceover) {
+                delay(1_000L)
+                voiceoverSeconds += 1
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (voiceoverRecorder.isRecording) {
+                voiceoverRecorder.cancelRecording()
+            }
+        }
+    }
+
+    // Synced Custom Music preview player in Director Studio
+    var musicPreviewPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    DisposableEffect(project.audioMix.bgmUriString, project.audioMix.bgmStartOffsetMs) {
+        var exo: ExoPlayer? = null
+        val uriStr = project.audioMix.bgmUriString
+        if (!uriStr.isNullOrBlank()) {
+            runCatching {
+                val startMs = project.audioMix.bgmStartOffsetMs.coerceAtLeast(0L)
+                val item = MediaItem.Builder()
+                    .setUri(Uri.parse(uriStr))
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(startMs)
+                            .build()
+                    )
+                    .build()
+                exo = ExoPlayer.Builder(context).build().apply {
+                    setMediaItem(item)
+                    repeatMode = Player.REPEAT_MODE_ALL
+                    volume = if (isRecordingVoiceover) 0.12f else project.audioMix.bgmVolume.coerceIn(0f, 1f)
+                    prepare()
+                    playWhenReady = uiState.isPlaying
+                }
+                musicPreviewPlayer = exo
+            }
+        } else {
+            musicPreviewPlayer = null
+        }
+        onDispose {
+            musicPreviewPlayer = null
+            runCatching { exo?.release() }
+        }
+    }
+
+    // Synced Voiceover preview player in Director Studio (muted while actively recording a new take!)
+    var voiceoverPreviewPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    DisposableEffect(project.audioMix.voiceoverUriString) {
+        var exo: ExoPlayer? = null
+        val uriStr = project.audioMix.voiceoverUriString
+        if (!uriStr.isNullOrBlank()) {
+            runCatching {
+                exo = ExoPlayer.Builder(context).build().apply {
+                    setMediaItem(MediaItem.fromUri(Uri.parse(uriStr)))
+                    repeatMode = Player.REPEAT_MODE_ALL
+                    volume = if (isRecordingVoiceover) 0f else project.audioMix.voiceoverVolume.coerceIn(0f, 1f)
+                    prepare()
+                    playWhenReady = uiState.isPlaying && !isRecordingVoiceover
+                }
+                voiceoverPreviewPlayer = exo
+            }
+        } else {
+            voiceoverPreviewPlayer = null
+        }
+        onDispose {
+            voiceoverPreviewPlayer = null
+            runCatching { exo?.release() }
+        }
+    }
+
+    LaunchedEffect(musicPreviewPlayer, voiceoverPreviewPlayer, uiState.isPlaying, isRecordingVoiceover) {
+        musicPreviewPlayer?.playWhenReady = uiState.isPlaying
+        voiceoverPreviewPlayer?.playWhenReady = uiState.isPlaying && !isRecordingVoiceover
+    }
+    LaunchedEffect(musicPreviewPlayer, project.audioMix.bgmVolume, isRecordingVoiceover) {
+        musicPreviewPlayer?.volume = if (isRecordingVoiceover) 0.10f else project.audioMix.bgmVolume.coerceIn(0f, 1f)
+    }
+    LaunchedEffect(voiceoverPreviewPlayer, project.audioMix.voiceoverVolume, isRecordingVoiceover) {
+        voiceoverPreviewPlayer?.volume = if (isRecordingVoiceover) 0f else project.audioMix.voiceoverVolume.coerceIn(0f, 1f)
+    }
+    LaunchedEffect(musicPreviewPlayer, voiceoverPreviewPlayer, uiState.manualSeekToken) {
+        if (uiState.manualSeekToken > 0) {
+            val targetMs = uiState.playheadMs.coerceAtLeast(0L)
+            runCatching { musicPreviewPlayer?.seekTo(targetMs) }
+            runCatching { voiceoverPreviewPlayer?.seekTo(targetMs) }
+        }
+    }
+
+    // Play Lifecycle & Memory Compliance: pause background music/voiceover & stop mic capture on app background
+    DisposableEffect(lifecycleOwner, musicPreviewPlayer, voiceoverPreviewPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                musicPreviewPlayer?.playWhenReady = false
+                voiceoverPreviewPlayer?.playWhenReady = false
+                if (voiceoverRecorder.isRecording) {
+                    voiceoverRecorder.cancelRecording()
+                    isRecordingVoiceover = false
+                }
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                musicPreviewPlayer?.playWhenReady = uiState.isPlaying
+                voiceoverPreviewPlayer?.playWhenReady = uiState.isPlaying && !isRecordingVoiceover
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val needPersonMask = project.vfxLayers.any {
+        it.isEnabled && (it.placementScope.needsPersonMask || it.depthMode != DepthLayerMode.IN_FRONT)
+    }
 
     val selectedClip = project.clips.firstOrNull { it.id == uiState.selectedClipId } ?: project.clips.firstOrNull()
     val timelineClipPair = remember(project.clips, uiState.playheadMs) {
@@ -173,7 +372,7 @@ fun DirectorStudioScreen(
             .background(MomentumColors.ObsidianBg)
             .statusBarsPadding()
     ) {
-        // Pro Studio Top Bar
+        // Pro Studio Top Bar (with clean ← Back button since Studio is full-screen unobstructed!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -182,6 +381,29 @@ fun DirectorStudioScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Surface(
+                shape = CircleShape,
+                color = MomentumColors.SurfaceElevated,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier
+                    .size(36.dp)
+                    .clickable {
+                        if (isRecordingVoiceover) stopVoiceoverCapture()
+                        onBackHome()
+                    }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back to Home",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(10.dp))
+
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -258,11 +480,12 @@ fun DirectorStudioScreen(
                         renderParams = renderParams,
                         modifier = Modifier.fillMaxSize(),
                         enableCamera = false,
+                        needPersonMask = needPersonMask,
                         playbackVideoUri = playingClip?.uriString,
                         clipTrimStartMs = playingClip?.trimStartMs ?: 0L,
                         clipTrimEndMs = playingClip?.trimEndMs ?: 0L,
                         playbackSpeed = playingClip?.speed ?: 1.0f,
-                        playbackVolume = project.audioMix.originalVolume,
+                        playbackVolume = if (isRecordingVoiceover) 0.12f else project.audioMix.originalVolume,
                         manualSeekTargetMs = playingSourcePosMs,
                         manualSeekToken = uiState.manualSeekToken,
                         isPlaying = uiState.isPlaying,
@@ -457,13 +680,14 @@ fun DirectorStudioScreen(
                     }
                 }
 
-                // Scrollable Inspector Area
+                // Scrollable Inspector Area (Unobstructed full-screen Studio — zero bottom dock overlap!)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
-                        .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = adaptive.bottomDockSpacer),
+                        .navigationBarsPadding()
+                        .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 26.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     when (activeTab) {
@@ -672,7 +896,7 @@ fun DirectorStudioScreen(
                                     Column {
                                         Text(layer.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         Text(
-                                            "${"%.1f".format(layer.startTimeMs / 1000f)}s–${"%.1f".format(layer.endTimeMs / 1000f)}s • ${layer.depthMode.label}",
+                                            "${"%.1f".format(layer.startTimeMs / 1000f)}s–${"%.1f".format(layer.endTimeMs / 1000f)}s • ${layer.placementScope.shortLabel}",
                                             color = MomentumColors.TextSecondary,
                                             fontSize = 9.sp
                                         )
@@ -782,13 +1006,19 @@ fun DirectorStudioScreen(
                                     }
                                 }
 
-                                // Depth Layering & AI Tracking Selector
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    DepthLayerMode.entries.forEach { mode ->
+                                // Smart Cinema Placement Scope Selector (Hand Only / Full Body / Background Only / Wrap / Object)
+                                Text(
+                                    text = "VFX Target Area",
+                                    color = MomentumColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(VfxPlacementScope.entries) { scopeMode ->
                                         FilterChip(
-                                            selected = layer.depthMode == mode,
-                                            onClick = { onUpdateLayer { it.copy(depthMode = mode) } },
-                                            label = { Text(mode.label, fontSize = 10.sp) },
+                                            selected = layer.placementScope == scopeMode,
+                                            onClick = { onSetPlacementScope(scopeMode) },
+                                            label = { Text(scopeMode.shortLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold) },
                                             colors = FilterChipDefaults.filterChipColors(
                                                 selectedContainerColor = accent,
                                                 selectedLabelColor = Color.Black
@@ -940,18 +1170,19 @@ fun DirectorStudioScreen(
                     }
                 }
 
-                // TAB 3: 3-Track Audio & Spatial SFX Mixer
+                // TAB 3: Pro 4-Track Audio, Custom Music & Live Voiceover Studio
                 3 -> {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("3-Track Audio & SFX Mixer", style = MaterialTheme.typography.titleMedium)
+                        Text("4-Track Audio, Music & Voiceover", style = MaterialTheme.typography.titleMedium)
                         OutlinedButton(
                             onClick = onPreviewSfx,
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, accent)
+                            border = BorderStroke(1.dp, accent),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -959,22 +1190,195 @@ fun DirectorStudioScreen(
                         }
                     }
 
+                    // 1) Manual Custom Music Picker from Phone Storage
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MomentumColors.SurfaceGlass,
+                        border = BorderStroke(
+                            1.dp,
+                            if (project.audioMix.bgmUriString != null) MomentumColors.NeonCyan.copy(alpha = 0.55f) else MomentumColors.StrokeSubtle
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = MomentumColors.NeonCyan, modifier = Modifier.size(20.dp))
+                                    Column {
+                                        Text("Background Music (MP3 / M4A / WAV)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (project.audioMix.bgmUriString != null) "🎵 ${project.audioMix.bgmTrackName}" else "No song selected — pick any music on your phone",
+                                            color = if (project.audioMix.bgmUriString != null) MomentumColors.NeonCyan else MomentumColors.TextSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (project.audioMix.bgmUriString != null) {
+                                        IconButton(onClick = onClearCustomMusic, modifier = Modifier.size(30.dp)) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Remove Music", tint = MomentumColors.TextSecondary, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    Button(
+                                        onClick = onImportCustomMusic,
+                                        colors = ButtonDefaults.buttonColors(containerColor = MomentumColors.NeonCyan),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            if (project.audioMix.bgmUriString != null) "Change" else "+ Add Music",
+                                            color = Color.Black,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (project.audioMix.bgmUriString != null) {
+                                CompactSliderRow("Music Vol", project.audioMix.bgmVolume, MomentumColors.NeonCyan) { v ->
+                                    onUpdateAudioMix { it.copy(bgmVolume = v) }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "Start At",
+                                        color = MomentumColors.TextSecondary,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.width(64.dp)
+                                    )
+                                    Slider(
+                                        value = (project.audioMix.bgmStartOffsetMs / 1000f).coerceIn(0f, 120f),
+                                        onValueChange = { sec ->
+                                            onUpdateAudioMix { it.copy(bgmStartOffsetMs = (sec * 1000f).toLong()) }
+                                        },
+                                        valueRange = 0f..120f,
+                                        modifier = Modifier.weight(1f),
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = MomentumColors.NeonCyan,
+                                            activeTrackColor = MomentumColors.NeonCyan
+                                        )
+                                    )
+                                    Text(
+                                        "${(project.audioMix.bgmStartOffsetMs / 1000L)}s",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.width(34.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2) Live Voiceover Recorder (Watch Video & Record in Exact Sync!)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isRecordingVoiceover) Color(0x33FF3B4E) else MomentumColors.SurfaceGlass,
+                        border = BorderStroke(
+                            1.2.dp,
+                            if (isRecordingVoiceover) MomentumColors.CrimsonLaser
+                            else if (project.audioMix.voiceoverUriString != null) MomentumColors.EmeraldGlow.copy(alpha = 0.55f)
+                            else MomentumColors.StrokeSubtle
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isRecordingVoiceover) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                        contentDescription = null,
+                                        tint = if (isRecordingVoiceover) MomentumColors.CrimsonLaser else MomentumColors.EmeraldGlow,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = if (isRecordingVoiceover) "Recording Voiceover • 00:${voiceoverSeconds.toString().padStart(2, '0')}" else "Live Voiceover Narration",
+                                            color = if (isRecordingVoiceover) Color(0xFFFF7A85) else Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = when {
+                                                isRecordingVoiceover -> "Speak now while your VFX video plays..."
+                                                project.audioMix.voiceoverUriString != null -> "🎙️ ${project.audioMix.voiceoverDisplayName}"
+                                                else -> "Record narration or stunt screams synced over your video"
+                                            },
+                                            color = if (project.audioMix.voiceoverUriString != null) MomentumColors.EmeraldGlow else MomentumColors.TextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (!isRecordingVoiceover && project.audioMix.voiceoverUriString != null) {
+                                        IconButton(onClick = onClearVoiceover, modifier = Modifier.size(30.dp)) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Remove Voiceover", tint = MomentumColors.TextSecondary, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (isRecordingVoiceover) stopVoiceoverCapture() else startVoiceoverCapture()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isRecordingVoiceover) MomentumColors.CrimsonLaser else MomentumColors.EmeraldGlow
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isRecordingVoiceover) "Stop & Save" else if (project.audioMix.voiceoverUriString != null) "Re-record" else "Record Mic",
+                                            color = if (isRecordingVoiceover) Color.White else Color.Black,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                            }
+
+                            voiceoverStatusError?.let { err ->
+                                Text(err, color = Color(0xFFFF8899), fontSize = 11.sp)
+                            }
+
+                            if (project.audioMix.voiceoverUriString != null) {
+                                CompactSliderRow("Voice Vol", project.audioMix.voiceoverVolume, MomentumColors.EmeraldGlow) { v ->
+                                    onUpdateAudioMix { it.copy(voiceoverVolume = v) }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3) Original Audio, Superpower SFX & 1-Tap Voice Changer FX
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MomentumColors.SurfaceGlass,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CompactSliderRow("Original Audio", project.audioMix.originalVolume, accent) { v ->
+                            CompactSliderRow("Video Audio", project.audioMix.originalVolume, accent) { v ->
                                 onUpdateAudioMix { it.copy(originalVolume = v) }
                             }
-                            CompactSliderRow("Superpower SFX", project.audioMix.vfxSfxVolume, accent) { v ->
+                            CompactSliderRow("Fire / SFX", project.audioMix.vfxSfxVolume, accent) { v ->
                                 onUpdateAudioMix { it.copy(vfxSfxVolume = v) }
                             }
-                            CompactSliderRow("Epic Music", project.audioMix.bgmVolume, accent) { v ->
-                                onUpdateAudioMix { it.copy(bgmVolume = v) }
-                            }
-                            Text("1-Tap Voice Changer FX (Baked Into Exported Video!)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("1-Tap Voice Changer FX (Applied on Export!)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(VoiceFxPreset.entries) { vfx ->
                                     FilterChip(
@@ -984,20 +1388,6 @@ fun DirectorStudioScreen(
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = MomentumColors.PlasmaViolet,
                                             selectedLabelColor = Color.White
-                                        )
-                                    )
-                                }
-                            }
-                            Text("Background Vibe Track", color = MomentumColors.TextSecondary, fontSize = 11.sp)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(listOf("None", "Hero Rising", "Cyber Phonk", "Arcane Drums", "Anime Clash")) { track ->
-                                    FilterChip(
-                                        selected = project.audioMix.bgmTrackName == track,
-                                        onClick = { onUpdateAudioMix { it.copy(bgmTrackName = track) } },
-                                        label = { Text(track, fontSize = 10.sp) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = accent,
-                                            selectedLabelColor = Color.Black
                                         )
                                     )
                                 }

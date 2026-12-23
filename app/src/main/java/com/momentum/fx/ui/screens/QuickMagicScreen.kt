@@ -75,6 +75,7 @@ import com.momentum.fx.domain.DepthLayerMode
 import com.momentum.fx.domain.TrackingMode
 import com.momentum.fx.domain.VfxCatalog
 import com.momentum.fx.domain.VfxLayer
+import com.momentum.fx.domain.VfxPlacementScope
 import com.momentum.fx.domain.VfxTemplate
 import com.momentum.fx.engine.ai.DetectedGesture
 import com.momentum.fx.engine.ai.VisionTrackingResult
@@ -103,6 +104,7 @@ fun QuickMagicScreen(
     onDragAnchor: (Float, Float) -> Unit,
     onScaleRotate: (Float, Float) -> Unit,
     onUpdateLayer: ((VfxLayer) -> VfxLayer) -> Unit,
+    onSetPlacementScope: (VfxPlacementScope) -> Unit = {},
     onUpdateLut: (ColorLutPreset) -> Unit,
     onUpdateHudMode: (CameraHudMode) -> Unit = {},
     onToggleAiTracking: () -> Unit = {},
@@ -180,7 +182,8 @@ fun QuickMagicScreen(
     val activeLayer = uiState.activeProject.vfxLayers.firstOrNull { it.id == uiState.selectedLayerId }
         ?: uiState.activeProject.vfxLayers.firstOrNull()
     val accent = Color(uiState.activeAccentHex)
-    val needPersonMask = activeLayer?.depthMode == DepthLayerMode.BEHIND_PERSON
+    val activeScope = activeLayer?.placementScope ?: VfxPlacementScope.HAND_PALM
+    val needPersonMask = activeScope.needsPersonMask || activeLayer?.depthMode == DepthLayerMode.BEHIND_PERSON
 
     val sampledLayers = remember(uiState.activeProject, uiState.playheadMs) {
         uiState.activeProject.activeLayersAt(uiState.playheadMs)
@@ -374,6 +377,8 @@ fun QuickMagicScreen(
                             "● REC 00:${recordSeconds.toString().padStart(2, '0')}"
                         } else if (!hasCameraPerm) {
                             uiState.selectedTemplate.name
+                        } else if (activeScope != VfxPlacementScope.HAND_PALM) {
+                            "${uiState.selectedTemplate.name} • ${activeScope.shortLabel}"
                         } else if (uiState.aiTrackingEnabled) {
                             if (aiHandLocked) uiState.detectedGesture.label else "${uiState.selectedTemplate.name} • Show Palm"
                         } else {
@@ -616,13 +621,13 @@ fun QuickMagicScreen(
                                 }
                             }
 
-                            // Depth + Quick Mode Toggles (Behind You, Guide Ring, Ghost Cut, Clone Duel, Test SFX)
+                            // Target Placement Scope + Quick Toggles
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(DepthLayerMode.entries) { mode ->
+                                items(VfxPlacementScope.entries) { scopeMode ->
                                     FilterChip(
-                                        selected = layer.depthMode == mode,
-                                        onClick = { onUpdateLayer { it.copy(depthMode = mode) } },
-                                        label = { Text(mode.label, fontSize = 10.sp) },
+                                        selected = layer.placementScope == scopeMode,
+                                        onClick = { onSetPlacementScope(scopeMode) },
+                                        label = { Text(scopeMode.shortLabel, fontSize = 10.sp) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = accent,
                                             selectedLabelColor = Color.Black
@@ -710,6 +715,35 @@ fun QuickMagicScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // 1-Tap Cinema Target Placement Strip: Hand Only | Full Body | Background | Wrap | Object
+            if (!isRecording && activeLayer != null) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(VfxPlacementScope.entries) { scopeMode ->
+                        val isPicked = activeScope == scopeMode
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isPicked) accent else Color(0x990C1220),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isPicked) Color.White.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.16f)
+                            ),
+                            modifier = Modifier.clickable { onSetPlacementScope(scopeMode) }
+                        ) {
+                            Text(
+                                text = scopeMode.shortLabel,
+                                color = if (isPicked) Color.Black else Color.White.copy(alpha = 0.9f),
+                                fontSize = 10.sp,
+                                fontWeight = if (isPicked) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }

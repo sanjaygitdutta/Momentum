@@ -23,6 +23,7 @@ data class SampledVfxState(
     val glowSpill: Float,
     val cameraShake: Float,
     val depthMode: DepthLayerMode,
+    val placementScope: VfxPlacementScope = VfxPlacementScope.HAND_PALM,
     val localTimeSec: Float,
     val envelopeAlpha: Float
 )
@@ -45,6 +46,7 @@ data class VfxLayer(
     val cameraShake: Float = 0.15f,
     val depthMode: DepthLayerMode = DepthLayerMode.IN_FRONT,
     val trackingMode: TrackingMode = TrackingMode.MANUAL_PIN,
+    val placementScope: VfxPlacementScope = VfxPlacementScope.HAND_PALM,
     val isEnabled: Boolean = true,
     /**
      * Enables multi-minute storylines (2–5+ min): when true, procedural cycles sustain/loop seamlessly
@@ -55,6 +57,12 @@ data class VfxLayer(
 ) {
     val durationMs: Long
         get() = (endTimeMs - startTimeMs).coerceAtLeast(250L)
+
+    fun withPlacementScope(scope: VfxPlacementScope): VfxLayer = copy(
+        placementScope = scope,
+        depthMode = scope.defaultDepthMode,
+        trackingMode = scope.defaultTrackingMode
+    )
 
     fun sampleAt(timeMs: Long): SampledVfxState? {
         if (!isEnabled || timeMs < startTimeMs || timeMs > endTimeMs) return null
@@ -84,6 +92,7 @@ data class VfxLayer(
                 glowSpill = glowSpill,
                 cameraShake = cameraShake,
                 depthMode = depthMode,
+                placementScope = placementScope,
                 localTimeSec = effectiveLocalSec,
                 envelopeAlpha = envelope
             )
@@ -128,6 +137,7 @@ data class VfxLayer(
             glowSpill = glowSpill,
             cameraShake = cameraShake,
             depthMode = depthMode,
+            placementScope = placementScope,
             localTimeSec = effectiveLocalSec,
             envelopeAlpha = envelope
         )
@@ -156,8 +166,13 @@ data class VideoClipItem(
 data class AudioMixConfig(
     val originalVolume: Float = 0.85f,
     val vfxSfxVolume: Float = 0.90f,
-    val bgmVolume: Float = 0.35f,
+    val bgmVolume: Float = 0.45f,
     val bgmTrackName: String = "None",
+    val bgmUriString: String? = null,
+    val bgmStartOffsetMs: Long = 0L,
+    val voiceoverUriString: String? = null,
+    val voiceoverDisplayName: String = "None",
+    val voiceoverVolume: Float = 1.0f,
     val voiceFx: VoiceFxPreset = VoiceFxPreset.ORIGINAL
 )
 

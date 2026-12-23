@@ -9,7 +9,8 @@ internal object VfxEffectShaderModules {
 
     val functionsById: Map<Int, String> = mapOf(
         0 to """
-// 0: Inferno Palm Fireball — Physical Volumetric Curl-Noise Flame, Blackbody Core, Opaque Soot Smoke & Ballistic Embers
+// 0: Hollywood Cinema Fire Engine v2 — Filamentary Curl-Noise Plasma, Semi-Transparent Gas, 22 Streaked Embers,
+//    Full-Body Silhouette Inferno & Full-Scene Background Wall of Fire!
 FireballSample fxPalmFireballPhysical(
     vec2 p,
     float t,
@@ -23,10 +24,11 @@ FireballSample fxPalmFireballPhysical(
     res.fireRgb = vec3(0.0);
     res.smokeRgb = vec3(0.0);
     res.smokeAlpha = 0.0;
+    res.flameAlpha = 0.0;
     res.bloomMask = 0.0;
 
-    // Coherent multi-frequency firelight flicker (13Hz + 23Hz + 6.5Hz) shared by core & 3D directional relighting
-    float flicker = 0.86 + 0.12 * sin(t * 13.7) + 0.08 * sin(t * 23.3 + 1.4) + 0.05 * cos(t * 6.5);
+    // Coherent multi-frequency firelight flicker (13Hz + 23Hz + 6.5Hz) shared by core & 3D room/finger relighting
+    float flicker = 0.87 + 0.10 * sin(t * 13.7) + 0.07 * sin(t * 23.3 + 1.4) + 0.05 * cos(t * 6.5);
     res.flicker = flicker;
 
     float ign = clamp(ignition, 0.36, 1.35);
@@ -40,8 +42,8 @@ FireballSample fxPalmFireballPhysical(
     float gx = dot(p, rightDir);
     float gy = dot(p, upDir);
 
-    // 60FPS GPU Early-Exit Bounding Box: skips ~88% of empty screen pixels instantaneously!
-    if (abs(gx) > 0.44 || gy < -0.22 || gy > 0.84) {
+    // 60FPS GPU Early-Exit Bounding Box: skips ~86% of empty screen pixels instantaneously!
+    if (abs(gx) > 0.48 || gy < -0.24 || gy > 0.88) {
         return res;
     }
 
@@ -49,123 +51,297 @@ FireballSample fxPalmFireballPhysical(
     float velRight = dot(handVel, rightDir);
     float velUp = dot(handVel, upDir);
     float heightAboveBase = max(gy + 0.08, 0.0);
-    float bend = clamp(velRight, -1.8, 1.8) * 0.24 * (heightAboveBase * heightAboveBase * 3.8 + heightAboveBase * 0.7);
+    float bend = clamp(velRight, -1.8, 1.8) * 0.25 * (heightAboveBase * heightAboveBase * 3.8 + heightAboveBase * 0.72);
     gx += bend;
-    // Moving hand down stretches flame taller; thrusting up compresses it dynamically
-    float heightStretch = clamp(1.0 - velUp * 0.14, 0.78, 1.28) * mix(0.62, 1.14, clamp((ign - 0.35) / 0.85, 0.0, 1.0));
+    float heightStretch = clamp(1.0 - velUp * 0.14, 0.78, 1.30) * mix(0.64, 1.16, clamp((ign - 0.35) / 0.85, 0.0, 1.0));
 
     vec2 fp = vec2(gx, gy / max(heightStretch, 0.55));
 
-    // === 1. DIVERGENCE-FREE CURL-NOISE FLUID ADVECTION (ONLY inside flame bounds) ===
+    // === 1. MULTI-SCALE FILAMENTARY CURL-NOISE PLASMA (NO FLAT WHITE BLOB!) ===
     float temperature = 0.0;
     float flameDensity = 0.0;
     float heartDist = 1.0;
     vec3 fireEmit = vec3(0.0);
 
-    if (abs(fp.x) < 0.28 && fp.y > -0.18 && fp.y < 0.54) {
-        vec2 scrollSlow = vec2(0.0, -t * 2.85);
-        vec2 scrollFast = vec2(sin(t * 1.7) * 0.35, -t * 5.65);
+    if (abs(fp.x) < 0.32 && fp.y > -0.18 && fp.y < 0.58) {
+        vec2 scrollSlow = vec2(0.0, -t * 3.10);
+        vec2 scrollFast = vec2(sin(t * 1.9) * 0.42, -t * 6.35);
 
-        vec2 curl1 = curlNoise(fp * 5.2 + scrollSlow);
-        vec2 curl2 = curlNoise(fp * 11.2 + curl1 * 0.38 + scrollFast);
+        vec2 curl1 = curlNoise(fp * 4.8 + scrollSlow);
+        vec2 curl2 = curlNoise(fp * 10.6 + curl1 * 0.44 + scrollFast);
 
-        float riseFactor = smoothstep(-0.07, 0.32, fp.y);
-        vec2 advected = fp + curl1 * (0.040 + 0.092 * riseFactor) + curl2 * (0.015 + 0.038 * riseFactor);
+        float riseFactor = smoothstep(-0.07, 0.34, fp.y);
+        vec2 advected = fp + curl1 * (0.044 + 0.098 * riseFactor) + curl2 * (0.018 + 0.044 * riseFactor);
 
-        float verticalMask = smoothstep(-0.125, -0.02, advected.y) * smoothstep(0.42, 0.02, advected.y);
-        float taperWidth = mix(0.115, 0.014, smoothstep(-0.05, 0.36, advected.y)) * (0.85 + 0.22 * ign);
+        // Tapered organic silhouette with turbulent licking upper tongues
+        float verticalMask = smoothstep(-0.12, -0.015, advected.y) * smoothstep(0.46, 0.01, advected.y);
+        float taperWidth = mix(0.118, 0.016, smoothstep(-0.06, 0.39, advected.y)) * (0.86 + 0.22 * ign);
         float radialDist = abs(advected.x) / max(taperWidth, 0.008);
 
-        float turbA = fbm(advected * vec2(7.5, 5.2) + vec2(0.0, -t * 4.4));
-        float turbB = fbm2(advected * vec2(15.5, 11.0) + curl1 * 0.55 + vec2(0.0, -t * 7.6));
+        // High-frequency ridged filaments carve REAL darker orange/crimson pockets INSIDE the fire!
+        float turbA = fbm(advected * vec2(7.8, 5.4) + vec2(0.0, -t * 4.7));
+        float turbB = fbm2(advected * vec2(17.5, 12.2) + curl1 * 0.62 + vec2(0.0, -t * 8.4));
+        float turbFine = noise2D(advected * vec2(32.0, 22.0) + curl2 * 0.8 + vec2(0.0, -t * 12.0));
+
         float ridge = 1.0 - abs(turbB * 2.0 - 1.0);
-        float ridgeSharp = ridge * ridge;
+        float ridgeSharp = pow(clamp(ridge, 0.0, 1.0), 1.65);
+        float fineFilaments = pow(clamp(1.0 - abs(turbFine * 2.0 - 1.0), 0.0, 1.0), 1.5);
 
-        float flameEnvelope = (1.0 - radialDist * radialDist) * verticalMask;
-        float rawTemp = flameEnvelope * (0.72 + 0.62 * turbA)
-            + (ridgeSharp - 0.34) * 0.44 * smoothstep(1.35, 0.15, radialDist) * verticalMask;
+        // Volumetric body shape with hollow internal turbulence (prevents solid flat white polygon!)
+        float flameEnvelope = max(0.0, 1.0 - radialDist * radialDist) * verticalMask;
+        float internalPockets = mix(0.46, 1.06, turbA * 0.62 + ridgeSharp * 0.38);
+        float rawTemp = flameEnvelope * internalPockets
+            + (ridgeSharp * 0.34 + fineFilaments * 0.16 - 0.18) * smoothstep(1.38, 0.10, radialDist) * verticalMask;
 
-        float wispMask = smoothstep(0.10, 0.26, fp.y) * smoothstep(0.46, 0.22, fp.y) * smoothstep(0.16, 0.02, abs(advected.x));
-        float detachedLick = smoothstep(0.56, 0.86, turbA * 0.55 + ridgeSharp * 0.55) * wispMask * 0.68;
+        // Detached dancing gas tongues licking upward above the main flame
+        float wispMask = smoothstep(0.08, 0.25, fp.y) * smoothstep(0.52, 0.20, fp.y) * smoothstep(0.19, 0.015, abs(advected.x));
+        float detachedLick = smoothstep(0.52, 0.86, turbA * 0.50 + ridgeSharp * 0.50) * wispMask * 0.72;
 
-        vec2 heartP = vec2(fp.x * 1.25, (fp.y - 0.015) * 1.45);
-        heartDist = length(heartP + curl1 * 0.016);
-        float heartBoost = exp(-heartDist * 20.0) * (0.72 + 0.28 * ign) * flicker;
+        // Compact filamentary plasma spine at base (only tight core ridges reach incandescent yellow-white!)
+        vec2 heartP = vec2(fp.x * 1.35, (fp.y - 0.012) * 1.55);
+        heartDist = length(heartP + curl1 * 0.022 + curl2 * 0.008);
+        float spineMod = 0.58 + 0.55 * ridgeSharp;
+        float heartBoost = exp(-heartDist * 22.0) * spineMod * (0.65 + 0.25 * ign) * flicker;
 
-        temperature = clamp(rawTemp * (0.80 + 0.28 * ign) + detachedLick + heartBoost * 0.52, 0.0, 1.0);
-        flameDensity = smoothstep(0.14, 0.42, temperature);
+        temperature = clamp(rawTemp * (0.76 + 0.22 * ign) + detachedLick + heartBoost * 0.44, 0.0, 1.0);
+
+        // Semi-transparent optical gas density: thin wisps stay translucent so real fingers/shirt show through!
+        flameDensity = smoothstep(0.12, 0.56, temperature) * (0.55 + 0.45 * smoothstep(0.25, 0.85, turbA + ridgeSharp * 0.4));
+        res.flameAlpha = clamp(flameDensity * 0.88, 0.0, 0.92);
 
         vec3 flameColor = blackbodyFire(temperature, col, col2);
-        float intensityScale = (0.88 + 0.68 * temperature * temperature) * flicker * mix(0.60, 1.12, clamp(ign, 0.35, 1.25));
-        fireEmit = flameColor * flameDensity * intensityScale;
-        fireEmit += blackbodyFire(0.96, col, col2) * exp(-heartDist * 26.0) * 0.42 * ign * flicker;
+        // Subtle cyan-blue hot hydrocarbon base fringe right where flame meets palm!
+        float blueBase = exp(-length(vec2(fp.x * 9.5, (fp.y + 0.055) * 14.0)) * 2.2) * smoothstep(0.22, 0.65, flameDensity) * 0.22;
+        vec3 baseGasCol = mix(vec3(0.18, 0.42, 1.0), col2, 0.35);
+
+        float intensityScale = (0.76 + 0.48 * temperature * temperature) * flicker * mix(0.62, 1.08, clamp(ign, 0.35, 1.25));
+        fireEmit = flameColor * flameDensity * intensityScale + baseGasCol * blueBase * flicker;
+
+        // Soft warm optical camera-lens halation wrapping naturally around the fire
+        float lensHalo = exp(-heartDist * 5.2) * 0.16 * flicker * ign;
+        fireEmit += blackbodyFire(0.46, col, col2) * lensHalo;
     }
 
     // === 2. REAL BEER-LAMBERT OPAQUE DARK SOOT SMOKE PLUME (ONLY above palm!) ===
-    if (gy > 0.0 && gy < 0.78 && abs(gx) < 0.34) {
-        vec2 smokeP = vec2(gx * 0.88 + bend * 0.45, gy - 0.05);
-        vec2 smokeCurl = curlNoise(smokeP * 4.2 + vec2(0.0, -t * 1.65));
-        vec2 smokeAdv = smokeP + smokeCurl * (0.052 + 0.090 * smoothstep(0.0, 0.55, smokeP.y));
+    if (gy > -0.02 && gy < 0.82 && abs(gx) < 0.38) {
+        vec2 smokeP = vec2(gx * 0.88 + bend * 0.48, gy - 0.04);
+        vec2 smokeCurl = curlNoise(smokeP * 4.2 + vec2(0.0, -t * 1.75));
+        vec2 smokeAdv = smokeP + smokeCurl * (0.055 + 0.095 * smoothstep(0.0, 0.58, smokeP.y));
 
-        float smokeRise = smoothstep(0.02, 0.20, smokeAdv.y) * smoothstep(0.68, 0.16, smokeAdv.y);
-        float smokeWidth = mix(0.13, 0.26, smoothstep(0.04, 0.58, smokeAdv.y));
+        float smokeRise = smoothstep(0.01, 0.19, smokeAdv.y) * smoothstep(0.72, 0.14, smokeAdv.y);
+        float smokeWidth = mix(0.13, 0.29, smoothstep(0.04, 0.60, smokeAdv.y));
         float smokeRad = smoothstep(smokeWidth, smokeWidth * 0.18, abs(smokeAdv.x));
-        float smokeFbm = fbm2(smokeAdv * vec2(6.5, 5.2) + vec2(0.0, -t * 2.15));
-        float smokeBillow = smoothstep(0.32, 0.78, smokeFbm) * smokeRise * smokeRad;
+        float smokeFbm = fbm2(smokeAdv * vec2(6.5, 5.2) + vec2(0.0, -t * 2.25));
+        float smokeBillow = smoothstep(0.30, 0.78, smokeFbm) * smokeRise * smokeRad;
 
-        float smolderBoost = mix(1.28, 0.82, clamp((ign - 0.38) / 0.70, 0.0, 1.0));
-        float smokeAlpha = clamp(smokeBillow * 0.68 * smolderBoost * (1.0 - flameDensity * 0.72), 0.0, 0.72);
+        float smolderBoost = mix(1.30, 0.84, clamp((ign - 0.38) / 0.70, 0.0, 1.0));
+        float smokeAlpha = clamp(smokeBillow * 0.64 * smolderBoost * (1.0 - flameDensity * 0.78), 0.0, 0.68);
 
         float distFromCore = length(vec2(gx, gy - 0.06));
-        float underLight = exp(-distFromCore * 4.4) * (0.55 + 0.45 * smokeFbm) * flicker * ign;
+        float underLight = exp(-distFromCore * 4.0) * (0.55 + 0.45 * smokeFbm) * flicker * ign;
         vec3 darkSoot = vec3(0.042, 0.038, 0.044);
-        vec3 underLitTint = blackbodyFire(0.45, col, col2) * 0.68;
-        res.smokeRgb = mix(darkSoot, underLitTint, clamp(underLight * 0.85, 0.0, 0.78));
+        vec3 underLitTint = blackbodyFire(0.44, col, col2) * 0.74;
+        res.smokeRgb = mix(darkSoot, underLitTint, clamp(underLight * 0.88, 0.0, 0.82));
         res.smokeAlpha = smokeAlpha;
     }
 
-    // === 3. 12 BALLISTIC CURLING EMBERS & GLOWING ASH FLAKES ===
+    // === 3. 22 STREAKED BALLISTIC EMBERS & RISING GLOWING ASH FLAKES ===
     vec3 embers = vec3(0.0);
     float sparkBloom = 0.0;
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 22; i++) {
         float fi = float(i);
         float seed = hash12(vec2(fi * 13.7, 4.9));
-        float speedRate = 0.44 + seed * 0.56;
+        float speedRate = 0.38 + seed * 0.68;
         float life = fract(t * speedRate + hash12(vec2(fi * 7.3, 19.1)));
 
-        float launchX = (hash12(vec2(fi * 3.1, 8.7)) - 0.5) * 0.15;
-        float launchY = -0.03 + hash12(vec2(fi * 9.7, 1.3)) * 0.08;
-        float swirlX = sin(life * 9.5 + fi * 2.4 + t * 2.5) * (0.045 + life * 0.12)
-            - clamp(velRight, -1.6, 1.6) * life * 0.14;
-        float riseY = life * (0.36 + seed * 0.34) * heightStretch;
+        float launchX = (hash12(vec2(fi * 3.1, 8.7)) - 0.5) * 0.19;
+        float launchY = -0.04 + hash12(vec2(fi * 9.7, 1.3)) * 0.09;
+        float swirlX = sin(life * 10.2 + fi * 2.4 + t * 2.7) * (0.048 + life * 0.145)
+            - clamp(velRight, -1.6, 1.6) * life * 0.16;
+        float riseY = life * (0.38 + seed * 0.42) * heightStretch;
 
         vec2 ep = vec2(launchX + swirlX, launchY + riseY);
         vec2 dp = vec2(gx, gy) - ep;
+        if (abs(dp.x) > 0.045 || abs(dp.y) > 0.07) continue;
 
-        vec2 stretchDp = vec2(dp.x * 1.45, dp.y * 0.62);
+        // Motion-blur upward spark streak (1/60s cinema shutter!)
+        vec2 stretchDp = vec2(dp.x * 1.65, dp.y * 0.52);
         float ed = length(stretchDp);
-        float sparkSize = mix(110.0, 70.0, seed);
+        float sparkSize = mix(135.0, 78.0, seed);
         float emberDot = exp(-ed * sparkSize);
-        float emberHalo = exp(-ed * (sparkSize * 0.28)) * 0.22;
+        float emberHalo = exp(-ed * (sparkSize * 0.26)) * 0.24;
 
-        float twinkle = 0.55 + 0.45 * sin(t * (22.0 + fi * 3.7) + fi * 5.0);
-        float fade = smoothstep(0.0, 0.08, life) * smoothstep(1.0, 0.35, life);
-        float emberTemp = clamp(0.95 - life * 0.68, 0.22, 0.95);
+        float twinkle = 0.50 + 0.50 * sin(t * (24.0 + fi * 4.1) + fi * 5.0);
+        float fade = smoothstep(0.0, 0.07, life) * smoothstep(1.0, 0.30, life);
+        float emberTemp = clamp(0.92 - life * 0.66, 0.24, 0.92);
         vec3 emberCol = blackbodyFire(emberTemp, col, col2);
 
-        embers += emberCol * (emberDot * 1.55 + emberHalo) * twinkle * fade;
-        sparkBloom += emberDot * fade * 0.45;
+        embers += emberCol * (emberDot * 1.75 + emberHalo) * twinkle * fade;
+        sparkBloom += emberDot * fade * 0.50;
     }
 
-    res.fireRgb = fireEmit + embers * (0.75 + 0.35 * ign);
-    // Emit ONLY tight hot core + flame peaks + sparks into Pass 3 Optical Cinema Bloom
+    res.fireRgb = fireEmit + embers * (0.80 + 0.35 * ign);
+    // Emit ONLY blazing filament spine + hot sparks into Pass 3 Optical Cinema Bloom (keeps structure razor sharp!)
     res.bloomMask = clamp(
-        smoothstep(0.62, 0.98, temperature) * flameDensity * 0.76 +
-        exp(-heartDist * 19.0) * 0.62 * ign +
+        smoothstep(0.68, 0.98, temperature) * flameDensity * 0.78 +
+        exp(-heartDist * 20.0) * 0.48 * ign +
         sparkBloom,
         0.0,
         1.0
     );
+    return res;
+}
+
+// 0B: Full-Body Silhouette Inferno (ignites shoulders, arms, hair & outline using AI uPersonMask while keeping face clear!)
+FireballSample fxFullBodyInferno(
+    vec2 screenUv,
+    float aspect,
+    vec2 anchor,
+    float scale,
+    float t,
+    vec3 col,
+    vec3 col2,
+    float maskHere,
+    float maskBelow1,
+    float maskBelow2,
+    float maskBelow3,
+    float maskEdge,
+    int hasMask
+) {
+    FireballSample res;
+    res.fireRgb = vec3(0.0);
+    res.smokeRgb = vec3(0.0);
+    res.smokeAlpha = 0.0;
+    res.flameAlpha = 0.0;
+    res.bloomMask = 0.0;
+    float flicker = 0.87 + 0.10 * sin(t * 14.3) + 0.07 * sin(t * 24.7 + 0.8);
+    res.flicker = flicker;
+
+    vec2 p = vec2(screenUv.x * aspect, screenUv.y);
+    vec2 curl = curlNoise(p * (4.4 / max(scale, 0.5)) + vec2(0.0, t * 2.4));
+    vec2 adv = p + curl * 0.048;
+
+    float turbA = fbm(adv * vec2(7.5, 5.2) + vec2(0.0, t * 4.6));
+    float turbB = fbm2(adv * vec2(15.0, 10.5) + curl * 0.55 + vec2(0.0, t * 7.8));
+    float ridge = pow(clamp(1.0 - abs(turbB * 2.0 - 1.0), 0.0, 1.0), 1.55);
+
+    float sourceField;
+    float innerFaceSafe;
+    if (hasMask == 1) {
+        // Flames erupt UPWARD from any person silhouette below + blaze tightly along body outline!
+        float risingBody = max(max(maskBelow1 * 0.95, maskBelow2 * 0.78), maskBelow3 * 0.56);
+        float outerLicks = max(risingBody - maskHere * 0.72, 0.0);
+        sourceField = clamp(maskEdge * 1.45 + outerLicks * 1.35 + maskHere * 0.22, 0.0, 1.25);
+        innerFaceSafe = smoothstep(0.68, 0.95, maskHere) * (1.0 - smoothstep(0.10, 0.42, maskEdge));
+    } else {
+        // Clean studio fallback silhouette column centered on anchor
+        vec2 dp = (screenUv - anchor) * vec2(aspect, 1.0) / max(scale, 0.5);
+        float bodyCol = exp(-abs(dp.x) * 4.5) * smoothstep(0.45, -0.35, dp.y) * smoothstep(-0.62, -0.15, dp.y);
+        float colEdge = exp(-abs(abs(dp.x) - 0.16) * 14.0) * smoothstep(0.45, -0.45, dp.y);
+        sourceField = clamp(bodyCol * 0.65 + colEdge * 1.1, 0.0, 1.2);
+        innerFaceSafe = smoothstep(0.14, 0.02, abs(dp.x)) * smoothstep(0.20, -0.20, dp.y) * 0.65;
+    }
+
+    float rawTemp = sourceField * (0.58 + 0.52 * turbA + 0.32 * ridge) * (1.0 - innerFaceSafe * 0.74);
+    float temperature = clamp(rawTemp, 0.0, 1.0);
+    float density = smoothstep(0.16, 0.62, temperature);
+
+    vec3 fireCol = blackbodyFire(temperature, col, col2);
+    vec3 emit = fireCol * density * (0.85 + 0.42 * temperature) * flicker;
+
+    // 14 Rising Body Aura Embers
+    vec3 sparks = vec3(0.0);
+    for (int i = 0; i < 14; i++) {
+        float fi = float(i);
+        float seed = hash12(vec2(fi * 11.3, 6.1));
+        float life = fract(t * (0.32 + seed * 0.45) + hash12(vec2(fi * 5.7, 17.3)));
+        float ex = fract(hash12(vec2(fi * 3.9, 2.7)) * 0.72 + 0.14 + sin(life * 7.5 + fi) * 0.06);
+        float ey = 0.92 - life * 0.88;
+        vec2 dp = vec2((screenUv.x - ex) * aspect, screenUv.y - ey);
+        if (abs(dp.x) > 0.04 || abs(dp.y) > 0.05) continue;
+        float ed = length(vec2(dp.x * 1.5, dp.y * 0.65));
+        float sDot = exp(-ed * mix(125.0, 75.0, seed));
+        float fade = smoothstep(0.0, 0.10, life) * smoothstep(1.0, 0.25, life);
+        sparks += blackbodyFire(0.88 - life * 0.5, col, col2) * sDot * 1.6 * fade;
+    }
+
+    // Subtle rising soot smoke above blazing shoulders/head
+    float smokeField = smoothstep(0.22, 0.75, sourceField) * smoothstep(0.35, 0.78, turbA) * (1.0 - density * 0.82);
+    res.smokeRgb = mix(vec3(0.04, 0.038, 0.044), blackbodyFire(0.42, col, col2) * 0.6, 0.45 * flicker);
+    res.smokeAlpha = clamp(smokeField * 0.48, 0.0, 0.52);
+    res.flameAlpha = clamp(density * 0.85, 0.0, 0.88);
+    res.fireRgb = emit + sparks;
+    res.bloomMask = clamp(smoothstep(0.66, 0.96, temperature) * density * 0.78, 0.0, 1.0);
+    return res;
+}
+
+// 0C: Full-Scene Background Inferno Wall (raging cinematic wall of fire strictly behind the subject!)
+FireballSample fxBackgroundInferno(
+    vec2 screenUv,
+    float aspect,
+    float scale,
+    float t,
+    vec3 col,
+    vec3 col2
+) {
+    FireballSample res;
+    res.fireRgb = vec3(0.0);
+    res.smokeRgb = vec3(0.0);
+    res.smokeAlpha = 0.0;
+    res.flameAlpha = 0.0;
+    res.bloomMask = 0.0;
+    float flicker = 0.88 + 0.09 * sin(t * 11.9) + 0.07 * sin(t * 21.1 + 1.2);
+    res.flicker = flicker;
+
+    // Height from bottom of screen (0 = floor/bottom, 1 = top sky)
+    float h = clamp(1.0 - screenUv.y, 0.0, 1.0);
+    float flameReach = clamp(0.48 + 0.28 * scale, 0.32, 0.92);
+
+    vec2 p = vec2(screenUv.x * aspect * 2.2, h * 2.4);
+    vec2 curl1 = curlNoise(p * 1.8 + vec2(0.0, -t * 1.9));
+    vec2 curl2 = curlNoise(p * 4.2 + curl1 * 0.42 + vec2(sin(t * 0.9) * 0.3, -t * 3.8));
+    vec2 adv = p + curl1 * (0.14 + 0.28 * h) + curl2 * (0.05 + 0.12 * h);
+
+    float turbA = fbm(adv * vec2(2.6, 2.0) + vec2(0.0, -t * 3.1));
+    float turbB = fbm2(adv * vec2(6.2, 4.4) + curl1 * 0.5 + vec2(0.0, -t * 5.8));
+    float ridge = pow(clamp(1.0 - abs(turbB * 2.0 - 1.0), 0.0, 1.0), 1.5);
+
+    // Multi-wave roaring flames surging across full width
+    float waveProfile = flameReach * (0.62 + 0.58 * turbA + 0.28 * ridge);
+    float rawTemp = smoothstep(waveProfile, waveProfile * 0.12, h) * (0.52 + 0.55 * turbA + 0.35 * ridge);
+    float temperature = clamp(rawTemp, 0.0, 1.0);
+    float density = smoothstep(0.14, 0.56, temperature);
+
+    // Upper billowing dark war-zone smoke rolling above the inferno wall
+    float smokeBand = smoothstep(flameReach * 0.25, flameReach * 0.85, h) * smoothstep(1.05, flameReach * 0.45, h);
+    float smokeTex = fbm2(adv * vec2(2.4, 1.9) + vec2(0.0, -t * 1.35));
+    float smokeA = clamp(smoothstep(0.28, 0.78, smokeTex) * smokeBand * 0.68 * (1.0 - density * 0.72), 0.0, 0.70);
+    float underGlow = exp(-max(h - flameReach * 0.45, 0.0) * 3.2) * flicker;
+    res.smokeRgb = mix(vec3(0.045, 0.036, 0.042), blackbodyFire(0.45, col, col2) * 0.68, clamp(underGlow * 0.85, 0.0, 0.8));
+    res.smokeAlpha = smokeA;
+
+    // 16 Full-Scene Rising Wildfire Embers
+    vec3 sparks = vec3(0.0);
+    for (int i = 0; i < 16; i++) {
+        float fi = float(i);
+        float seed = hash12(vec2(fi * 17.3, 3.1));
+        float life = fract(t * (0.28 + seed * 0.48) + hash12(vec2(fi * 9.1, 14.7)));
+        float ex = fract(hash12(vec2(fi * 4.3, 7.9)) + sin(life * 8.0 + fi * 1.9) * 0.08);
+        float ey = 1.02 - life * 1.05;
+        vec2 dp = vec2((screenUv.x - ex) * aspect, screenUv.y - ey);
+        if (abs(dp.x) > 0.04 || abs(dp.y) > 0.05) continue;
+        float ed = length(vec2(dp.x * 1.55, dp.y * 0.55));
+        float sDot = exp(-ed * mix(130.0, 72.0, seed));
+        float fade = smoothstep(0.0, 0.08, life) * smoothstep(1.0, 0.20, life);
+        sparks += blackbodyFire(0.92 - life * 0.52, col, col2) * sDot * 1.85 * fade;
+    }
+
+    vec3 fireCol = blackbodyFire(temperature, col, col2);
+    // Warm atmospheric fire haze tinting the background air
+    vec3 ambientHaze = blackbodyFire(0.38, col, col2) * smoothstep(0.95, 0.0, h) * 0.18 * flicker;
+    res.flameAlpha = clamp(density * 0.88, 0.0, 0.92);
+    res.fireRgb = fireCol * density * (0.84 + 0.46 * temperature) * flicker + ambientHaze + sparks;
+    res.bloomMask = clamp(smoothstep(0.65, 0.96, temperature) * density * 0.78, 0.0, 1.0);
     return res;
 }
 

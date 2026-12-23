@@ -88,6 +88,7 @@ class ProjectStorageRepository(private val projectsDir: File) {
                         put("cameraShake", layer.cameraShake.toDouble())
                         put("depthMode", layer.depthMode.name)
                         put("trackingMode", layer.trackingMode.name)
+                        put("placementScope", layer.placementScope.name)
                         put("isEnabled", layer.isEnabled)
                         put("loopEffect", layer.loopEffect)
                         put("keyframes", JSONArray().apply {
@@ -110,6 +111,11 @@ class ProjectStorageRepository(private val projectsDir: File) {
                 put("vfxSfxVolume", project.audioMix.vfxSfxVolume.toDouble())
                 put("bgmVolume", project.audioMix.bgmVolume.toDouble())
                 put("bgmTrackName", project.audioMix.bgmTrackName)
+                project.audioMix.bgmUriString?.let { put("bgmUriString", it) }
+                put("bgmStartOffsetMs", project.audioMix.bgmStartOffsetMs)
+                project.audioMix.voiceoverUriString?.let { put("voiceoverUriString", it) }
+                put("voiceoverDisplayName", project.audioMix.voiceoverDisplayName)
+                put("voiceoverVolume", project.audioMix.voiceoverVolume.toDouble())
                 put("voiceFx", project.audioMix.voiceFx.name)
             })
 
@@ -190,6 +196,9 @@ class ProjectStorageRepository(private val projectsDir: File) {
                             trackingMode = runCatching {
                                 TrackingMode.valueOf(obj.optString("trackingMode", "MANUAL_PIN"))
                             }.getOrDefault(TrackingMode.MANUAL_PIN),
+                            placementScope = runCatching {
+                                VfxPlacementScope.valueOf(obj.optString("placementScope", "HAND_PALM"))
+                            }.getOrDefault(VfxPlacementScope.HAND_PALM),
                             isEnabled = obj.optBoolean("isEnabled", true),
                             loopEffect = obj.optBoolean("loopEffect", true),
                             keyframes = keyframes
@@ -203,8 +212,13 @@ class ProjectStorageRepository(private val projectsDir: File) {
                 AudioMixConfig(
                     originalVolume = audioObj.optDouble("originalVolume", 0.85).toFloat(),
                     vfxSfxVolume = audioObj.optDouble("vfxSfxVolume", 0.90).toFloat(),
-                    bgmVolume = audioObj.optDouble("bgmVolume", 0.35).toFloat(),
+                    bgmVolume = audioObj.optDouble("bgmVolume", 0.45).toFloat(),
                     bgmTrackName = audioObj.optString("bgmTrackName", "None"),
+                    bgmUriString = audioObj.optString("bgmUriString", "").takeIf { it.isNotBlank() },
+                    bgmStartOffsetMs = audioObj.optLong("bgmStartOffsetMs", 0L),
+                    voiceoverUriString = audioObj.optString("voiceoverUriString", "").takeIf { it.isNotBlank() },
+                    voiceoverDisplayName = audioObj.optString("voiceoverDisplayName", "None"),
+                    voiceoverVolume = audioObj.optDouble("voiceoverVolume", 1.0).toFloat(),
                     voiceFx = runCatching {
                         VoiceFxPreset.valueOf(audioObj.optString("voiceFx", "ORIGINAL"))
                     }.getOrDefault(VoiceFxPreset.ORIGINAL)

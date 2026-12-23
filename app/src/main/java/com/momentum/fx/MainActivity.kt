@@ -117,10 +117,23 @@ fun MomentumRootApp(viewModel: MomentumViewModel = viewModel()) {
         }
     }
 
+    // System Audio Picker for manual Music import (MP3 / M4A / WAV — zero extra storage permissions!)
+    val musicPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importCustomMusic(uri)
+        }
+    }
+
     fun launchGalleryImport() {
         galleryPickerLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
         )
+    }
+
+    fun launchMusicImport() {
+        musicPickerLauncher.launch(arrayOf("audio/*"))
     }
 
     LaunchedEffect(uiState.statusBanner) {
@@ -233,6 +246,7 @@ fun MomentumRootApp(viewModel: MomentumViewModel = viewModel()) {
                                 onDragAnchor = viewModel::dragAnchor,
                                 onScaleRotate = viewModel::scaleAndRotateSelectedLayer,
                                 onUpdateLayer = viewModel::updateSelectedLayer,
+                                onSetPlacementScope = viewModel::setSelectedLayerPlacementScope,
                                 onUpdateLut = viewModel::updateColorLut,
                                 onUpdateHudMode = viewModel::updateHudMode,
                                 onToggleAiTracking = viewModel::toggleAiTracking,
@@ -263,7 +277,19 @@ fun MomentumRootApp(viewModel: MomentumViewModel = viewModel()) {
                         composable(AppRoutes.STUDIO) {
                             DirectorStudioScreen(
                                 uiState = uiState,
+                                onBackHome = {
+                                    navController.navigate(AppRoutes.DISCOVER) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onImportGalleryVideo = ::launchGalleryImport,
+                                onImportCustomMusic = ::launchMusicImport,
+                                onClearCustomMusic = viewModel::clearCustomMusic,
+                                onVoiceoverRecorded = viewModel::attachRecordedVoiceover,
+                                onClearVoiceover = viewModel::clearVoiceover,
                                 onSelectClip = viewModel::selectClip,
                                 onTrimClip = viewModel::trimSelectedClip,
                                 onSplitClip = viewModel::splitSelectedClipAtPlayhead,
@@ -276,6 +302,7 @@ fun MomentumRootApp(viewModel: MomentumViewModel = viewModel()) {
                                 onAddVfxLayer = viewModel::addVfxLayer,
                                 onRemoveLayer = viewModel::removeSelectedLayer,
                                 onUpdateLayer = viewModel::updateSelectedLayer,
+                                onSetPlacementScope = viewModel::setSelectedLayerPlacementScope,
                                 onDragAnchor = viewModel::dragAnchor,
                                 onScaleRotate = viewModel::scaleAndRotateSelectedLayer,
                                 onPinKeyframe = viewModel::pinKeyframeAtPlayhead,
@@ -354,8 +381,12 @@ fun MomentumRootApp(viewModel: MomentumViewModel = viewModel()) {
                         }
                     }
 
-                        // Phones & Narrow Windows: Floating Dark-Glass Pill Navigation Dock (hidden in immersive full-screen Magic Cam & Export!)
-                        if (!adaptive.useNavigationRail && currentRoute != AppRoutes.EXPORT && currentRoute != AppRoutes.QUICK_MAGIC) {
+                        // Phones & Narrow Windows: Floating Dark-Glass Pill Navigation Dock (hidden in immersive Magic Cam, Studio & Export!)
+                        if (!adaptive.useNavigationRail &&
+                            currentRoute != AppRoutes.EXPORT &&
+                            currentRoute != AppRoutes.QUICK_MAGIC &&
+                            currentRoute != AppRoutes.STUDIO
+                        ) {
                             FloatingCinemaDock(
                                 items = cinemaDockItems,
                                 currentRoute = currentRoute,

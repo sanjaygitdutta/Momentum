@@ -34,6 +34,7 @@ import com.momentum.fx.domain.ExportAspectRatio
 import com.momentum.fx.domain.VoiceFxPreset
 import com.momentum.fx.engine.audio.MomentumVoiceAudioProcessor
 import com.momentum.fx.engine.audio.VfxAudioSynthesizer
+import com.momentum.fx.engine.audio.VolumeGainAudioProcessor
 import com.momentum.fx.engine.gl.MomentumGlEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -174,6 +175,10 @@ class VideoExportManager(
         )
         val momentumGlEffect = MomentumGlEffect(project)
 
+        val hasSeparateVoiceover = !project.audioMix.voiceoverUriString.isNullOrBlank() &&
+            project.audioMix.voiceoverVolume > 0.02f &&
+            isAudioUriReadable(project.audioMix.voiceoverUriString)
+
         val videoItems = project.clips.map { clip ->
             val mediaItem = MediaItem.Builder()
                 .setUri(Uri.parse(clip.uriString))
@@ -188,8 +193,12 @@ class VideoExportManager(
             val videoEffects = mutableListOf<Effect>(presentation)
             val audioProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
 
-            if (project.audioMix.voiceFx != VoiceFxPreset.ORIGINAL) {
+            // Apply Voice Changer FX to original audio if user didn't record a dedicated voiceover track
+            if (!hasSeparateVoiceover && project.audioMix.voiceFx != VoiceFxPreset.ORIGINAL) {
                 audioProcessors.add(MomentumVoiceAudioProcessor(project.audioMix.voiceFx))
+            }
+            if (kotlin.math.abs(project.audioMix.originalVolume - 1.0f) > 0.02f) {
+                audioProcessors.add(VolumeGainAudioProcessor(project.audioMix.originalVolume))
             }
 
             if (kotlin.math.abs(clip.speed - 1.0f) > 0.03f) {
@@ -214,11 +223,72 @@ class VideoExportManager(
         val videoSequence = EditedMediaItemSequence.Builder(videoItems).build()
         val sequences = mutableListOf(videoSequence)
 
+        // Track 2: Synthesized Superpower Spatial SFX
         if (project.audioMix.vfxSfxVolume > 0.02f && project.vfxLayers.any { it.isEnabled } && sfxWavFile.exists()) {
             val sfxItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(sfxWavFile)))
                 .setRemoveVideo(true)
                 .build()
             sequences.add(EditedMediaItemSequence.Builder(listOf(sfxItem)).build())
+        }
+
+        // Track 3: Manual Imported Music from Phone Storage (with beat-drop start offset & exact volume gain!)
+        val bgmUriStr = project.audioMix.bgmUriString
+        if (!bgmUriStr.isNullOrBlank() && project.audioMix.bgmVolume > 0.02f && isAudioUriReadable(bgmUriStr)) {
+            val bgmUri = Uri.parse(bgmUriStr)
+            val startMs = project.audioMix.bgmStartOffsetMs.coerceAtLeast(0L)
+            val totalClipDurationMs = project.clips.sumOf { it.effectiveDurationMs }.coerceAtLeast(1_000L)
+            val bgmDurationMs = readAudioDurationMs(bgmUri)
+            val safeStart = if (bgmDurationMs > 1_000L) startMs.coerceAtMost(bgmDurationMs - 500L) else startMs
+            val safeEnd = if (bgmDurationMs > 1_000L) {
+                minOf(bgmDurationMs, safeStart + totalClipDurationMs)
+            } else {
+                safeStart + totalClipDurationMs
+            }
+
+            val bgmMediaBuilder = MediaItem.Builder().setUri(bgmUri)
+            if (safeEnd > safeStart + 250L) {
+                bgmMediaBuilder.setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(safeStart)
+                        .setEndPositionMs(safeEnd)
+                        .build()
+                )
+            }
+            val bgmProcessors = listOf(VolumeGainAudioProcessor(project.audioMix.bgmVolume))
+            val bgmItem = EditedMediaItem.Builder(bgmMediaBuilder.build())
+                .setRemoveVideo(true)
+                .setEffects(Effects(bgmProcessors, emptyList()))
+                .build()
+            sequences.add(EditedMediaItemSequence.Builder(listOf(bgmItem)).build())
+        }
+
+        // Track 4: Recorded Live Voiceover (with Voice Changer FX + exact volume gain!)
+        val voUriStr = project.audioMix.voiceoverUriString
+        if (hasSeparateVoiceover && !voUriStr.isNullOrBlank()) {
+            val voUri = Uri.parse(voUriStr)
+            val totalClipDurationMs = project.clips.sumOf { it.effectiveDurationMs }.coerceAtLeast(1_000L)
+            val voDur = readAudioDurationMs(voUri)
+            val voMediaBuilder = MediaItem.Builder().setUri(voUri)
+            if (voDur > totalClipDurationMs + 300L) {
+                voMediaBuilder.setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(0L)
+                        .setEndPositionMs(totalClipDurationMs)
+                        .build()
+                )
+            }
+            val voProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
+            if (project.audioMix.voiceFx != VoiceFxPreset.ORIGINAL) {
+                voProcessors.add(MomentumVoiceAudioProcessor(project.audioMix.voiceFx))
+            }
+            if (kotlin.math.abs(project.audioMix.voiceoverVolume - 1.0f) > 0.02f) {
+                voProcessors.add(VolumeGainAudioProcessor(project.audioMix.voiceoverVolume))
+            }
+            val voItem = EditedMediaItem.Builder(voMediaBuilder.build())
+                .setRemoveVideo(true)
+                .setEffects(Effects(voProcessors, emptyList()))
+                .build()
+            sequences.add(EditedMediaItemSequence.Builder(listOf(voItem)).build())
         }
 
         val compositionVideoEffects = mutableListOf<Effect>(momentumGlEffect)
@@ -236,6 +306,31 @@ class VideoExportManager(
             .setEffects(Effects(emptyList(), compositionVideoEffects))
             .build()
         return composition to hudBitmap
+    }
+
+    private fun isAudioUriReadable(uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        return runCatching {
+            val uri = Uri.parse(uriString)
+            if (uri.scheme == "file") {
+                val f = File(uri.path ?: return@runCatching false)
+                f.exists() && f.length() > 256L
+            } else {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun readAudioDurationMs(uri: Uri): Long {
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Throwable) {
+            0L
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     @OptIn(UnstableApi::class)

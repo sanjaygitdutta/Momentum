@@ -1,11 +1,13 @@
 package com.momentum.fx.engine.gl
 
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.os.SystemClock
+import com.momentum.fx.domain.DepthLayerMode
 import com.momentum.fx.domain.hexToRgbFloats
 import com.momentum.fx.engine.ai.GyroPhysicsState
 import com.momentum.fx.engine.ai.SmartVisionTracker
@@ -74,6 +76,9 @@ private class CachedSceneProgram(val programId: Int) {
     val locEffectType = IntArray(VfxShaderSource.MAX_LAYERS) { i ->
         GLES30.glGetUniformLocation(programId, "uEffectType[$i]")
     }
+    val locPlacementScope = IntArray(VfxShaderSource.MAX_LAYERS) { i ->
+        GLES30.glGetUniformLocation(programId, "uPlacementScope[$i]")
+    }
     val locAnchor = IntArray(VfxShaderSource.MAX_LAYERS) { i ->
         GLES30.glGetUniformLocation(programId, "uAnchor[$i]")
     }
@@ -108,7 +113,8 @@ private class CachedSceneProgram(val programId: Int) {
  */
 class LiveVfxRenderer(
     private val onSurfaceTextureReady: ((SurfaceTexture) -> Unit)? = null,
-    private val onGlDiagnostic: ((String) -> Unit)? = null
+    private val onGlDiagnostic: ((String) -> Unit)? = null,
+    private val onRequestPlaybackMaskFrame: ((Bitmap) -> Unit)? = null
 ) : GLSurfaceView.Renderer {
 
     private val paramsRef = AtomicReference(VfxRenderParams())
@@ -153,6 +159,10 @@ class LiveVfxRenderer(
     private var trailFboB: GlFboTarget? = null
     private var bloomFboA: GlFboTarget? = null
     private var bloomFboB: GlFboTarget? = null
+    private var maskGrabFbo: GlFboTarget? = null
+    private var maskReadBuf: ByteBuffer? = null
+    private var maskRowTmp: ByteArray? = null
+    private var lastMaskGrabMs = 0L
     private var trailPingIndex = 0
     private var multiPassReady = false
 
@@ -261,6 +271,7 @@ class LiveVfxRenderer(
         trailFboB = null
         bloomFboA = null
         bloomFboB = null
+        maskGrabFbo = null
         multiPassReady = false
 
         // Detect low-tier PowerVR GE8xxx / older Mali GPUs (e.g. Moto E32 Helio G37) to prefer snappy single-pass mode
@@ -389,6 +400,18 @@ class LiveVfxRenderer(
         if (framesDrawnSinceCreate == 1) {
             drawPassthroughFrame(params)
             return
+        }
+
+        // Studio Video Playback AI Person Mask Grab: throttled 128x96 FBO readback (~8 fps, 49 KB)
+        // when user activates Full Body / Background Only / Wrap Around on a recorded/imported clip!
+        val playbackMaskCb = onRequestPlaybackMaskFrame
+        if (playbackMaskCb != null &&
+            params.hasExternalVideo &&
+            layers.any { it.placementScope.needsPersonMask || it.depthMode != DepthLayerMode.IN_FRONT } &&
+            nowMs - lastMaskGrabMs >= 130L
+        ) {
+            lastMaskGrabMs = nowMs
+            capturePlaybackMaskFrame(params)?.let { bmp -> playbackMaskCb(bmp) }
         }
 
         // Lazily compile ONLY the active effect(s) (~220 lines -> ~25ms on Moto E32!)
@@ -709,6 +732,7 @@ class LiveVfxRenderer(
             val layerTime = if (layer.localTimeSec > 0f) layer.localTimeSec else elapsedSec
 
             GLES30.glUniform1i(prog.locEffectType[i], layer.effectType.shaderId)
+            GLES30.glUniform1i(prog.locPlacementScope[i], layer.placementScope.shaderId)
             GLES30.glUniform2f(prog.locAnchor[i], layer.anchorX, layer.anchorY)
             GLES30.glUniform4f(prog.locTransform[i], layer.scale, rotRad, layer.intensity, layer.envelopeAlpha)
             GLES30.glUniform3f(prog.locColor[i], rgb[0], rgb[1], rgb[2])
@@ -845,17 +869,65 @@ class LiveVfxRenderer(
         GLES30.glClearColor(0.02f, 0.03f, 0.06f, 1.0f)
     }
 
+    private fun capturePlaybackMaskFrame(params: VfxRenderParams): Bitmap? {
+        if (passthroughProgramId == 0) return null
+        val grabW = SmartVisionTracker.NEURAL_MASK_W
+        val grabH = SmartVisionTracker.NEURAL_MASK_H
+        val fbo = maskGrabFbo ?: createRgba8Fbo(grabW, grabH).also { maskGrabFbo = it } ?: return null
+        val byteCount = grabW * grabH * 4
+        val buf = maskReadBuf?.takeIf { it.capacity() >= byteCount }
+            ?: ByteBuffer.allocateDirect(byteCount).order(ByteOrder.nativeOrder()).also { maskReadBuf = it }
+        buf.clear()
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo.fboId)
+        GLES30.glViewport(0, 0, grabW, grabH)
+        GLES30.glUseProgram(passthroughProgramId)
+        GLES30.glUniformMatrix4fv(locPassTexMatrix, 1, false, texMatrix, 0)
+        GLES30.glUniform1i(locPassMirrorX, if (params.mirrorHorizontal) 1 else 0)
+        GLES30.glUniform2f(locPassCropScale, 1f, 1f)
+        GLES30.glUniform1i(locPassHasVideo, 1)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexId)
+        GLES30.glUniform1i(locPassTexSampler, 0)
+        drawFullscreenQuad()
+
+        GLES30.glReadPixels(0, 0, grabW, grabH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, viewportWidth, viewportHeight)
+
+        // Flip GL bottom-up rows into upright Android Bitmap for ML Kit Selfie Segmentation
+        val rowBytes = grabW * 4
+        val arr = ByteArray(byteCount)
+        buf.position(0)
+        buf.get(arr)
+        val tmp = maskRowTmp?.takeIf { it.size == rowBytes } ?: ByteArray(rowBytes).also { maskRowTmp = it }
+        for (y in 0 until grabH / 2) {
+            val topOff = y * rowBytes
+            val botOff = (grabH - 1 - y) * rowBytes
+            System.arraycopy(arr, topOff, tmp, 0, rowBytes)
+            System.arraycopy(arr, botOff, arr, topOff, rowBytes)
+            System.arraycopy(tmp, 0, arr, botOff, rowBytes)
+        }
+        val bmp = Bitmap.createBitmap(grabW, grabH, Bitmap.Config.ARGB_8888)
+        bmp.copyPixelsFromBuffer(ByteBuffer.wrap(arr))
+        return bmp
+    }
+
     private fun releaseFbos() {
         sceneFbo?.release()
         trailFboA?.release()
         trailFboB?.release()
         bloomFboA?.release()
         bloomFboB?.release()
+        maskGrabFbo?.release()
         sceneFbo = null
         trailFboA = null
         trailFboB = null
         bloomFboA = null
         bloomFboB = null
+        maskGrabFbo = null
+        maskReadBuf = null
+        maskRowTmp = null
         multiPassReady = false
     }
 

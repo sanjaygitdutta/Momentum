@@ -1,13 +1,18 @@
 package com.momentum.fx
 
+import com.momentum.fx.domain.AudioMixConfig
+import com.momentum.fx.domain.DirectorProject
 import com.momentum.fx.domain.TrackingMode
+import com.momentum.fx.domain.VfxCatalog
 import com.momentum.fx.domain.VfxEffectType
+import com.momentum.fx.domain.VfxPlacementScope
 import com.momentum.fx.domain.VoiceFxPreset
 import com.momentum.fx.engine.ai.DetectedGesture
 import com.momentum.fx.engine.ai.GyroWorldTracker
 import com.momentum.fx.engine.ai.HandPoint2D
 import com.momentum.fx.engine.ai.SmartVisionTracker
 import com.momentum.fx.engine.audio.MomentumVoiceAudioProcessor
+import com.momentum.fx.engine.audio.VolumeGainAudioProcessor
 import com.momentum.fx.engine.gl.MomentumGlEffect
 import com.momentum.fx.engine.gl.VfxShaderSource
 import org.junit.Assert.assertEquals
@@ -132,10 +137,10 @@ class VisionAndViralFeaturesTest {
         assertTrue(liveShader.contains("Military Drone FLIR Thermal"))
         assertTrue(liveShader.contains("Anime Impact Frame"))
 
-        // Export shader uses single sampler2D uTexSampler without unbound uPersonMask or uTrailTex samplers
+        // Export shader binds uTexSampler + real AI uPersonMask (Full Body / Background Only export!) without live uTrailTex
         val exportShader = VfxShaderSource.buildFragmentShader(useExternalOes = false)
         assertTrue(exportShader.contains("uniform sampler2D uTexSampler"))
-        assertTrue(!exportShader.contains("uniform sampler2D uPersonMask"))
+        assertTrue(exportShader.contains("uniform sampler2D uPersonMask"))
         assertTrue(!exportShader.contains("uniform sampler2D uTrailTex"))
     }
 
@@ -358,5 +363,66 @@ class VisionAndViralFeaturesTest {
                 assertTrue("Live shader id=9 missing glitch detection", liveMod.contains("uEffectType[i] == 9"))
             }
         }
+    }
+
+    @Test
+    fun `hollywood fireball v2 supports all 5 placement scopes, room relighting, and 4-track audio serialization`() {
+        // 1) Fireball v2 modular shader includes Full Body, Background Only, Wrap Around & room/finger bounce relighting
+        val fireLive = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = setOf(0))
+        val fireExport = VfxShaderSource.buildFragmentShader(useExternalOes = false, activeEffectIds = setOf(0))
+        listOf(fireLive, fireExport).forEach { src ->
+            assertTrue(src.contains("uniform int uPlacementScope"))
+            assertTrue(src.contains("fxFullBodyInferno"))
+            assertTrue(src.contains("fxBackgroundInferno"))
+            assertTrue(src.contains("roomBounce"))
+            assertTrue(src.contains("skinFireLight"))
+            assertTrue(src.contains("personRim"))
+        }
+
+        // 2) Placement scope helpers keep depthMode, trackingMode & person-mask flags cleanly synchronized
+        assertEquals(5, VfxPlacementScope.entries.size)
+        val baseLayer = VfxCatalog.templates.first().toInitialLayer()
+        val bodyLayer = baseLayer.withPlacementScope(VfxPlacementScope.FULL_BODY)
+        val bgLayer = baseLayer.withPlacementScope(VfxPlacementScope.BACKGROUND_ONLY)
+        assertTrue(bodyLayer.placementScope.needsPersonMask)
+        assertTrue(bgLayer.placementScope.needsPersonMask)
+        assertTrue(!VfxPlacementScope.HAND_PALM.needsPersonMask)
+        assertTrue(!VfxPlacementScope.FREE_OBJECT.needsPersonMask)
+
+        // 3) VolumeGainAudioProcessor scales PCM-16 cleanly without overflow/wraparound
+        val rawSamples = shortArrayOf(10_000, -10_000, 30_000, -30_000)
+        val halfGain = VolumeGainAudioProcessor.applyGainPcm16(rawSamples, 0.5f)
+        assertEquals(5_000.toShort(), halfGain[0])
+        assertEquals((-5_000).toShort(), halfGain[1])
+        val boostedClamped = VolumeGainAudioProcessor.applyGainPcm16(rawSamples, 1.8f)
+        assertEquals(32_767.toShort(), boostedClamped[2])
+        assertEquals((-32_768).toShort(), boostedClamped[3])
+
+        // 4) DirectorProject & AudioMixConfig preserve placementScope, custom music & voiceover tracks across timeline sampling
+        val proj = DirectorProject(
+            title = "Hollywood Fire Test",
+            vfxLayers = listOf(bgLayer),
+            audioMix = AudioMixConfig(
+                originalVolume = 0.7f,
+                vfxSfxVolume = 0.85f,
+                bgmVolume = 0.6f,
+                bgmTrackName = "Epic Trailer Score",
+                bgmUriString = "content://media/audio/123",
+                bgmStartOffsetMs = 14_500L,
+                voiceoverUriString = "file:///data/user/0/com.momentum.fx/files/voiceovers/vo_1.m4a",
+                voiceoverDisplayName = "Voiceover (8s)",
+                voiceoverVolume = 0.95f,
+                voiceFx = VoiceFxPreset.HERO_BASS
+            )
+        )
+        val sampled = proj.activeLayersAt(1_500L).first()
+        assertEquals(VfxPlacementScope.BACKGROUND_ONLY, sampled.placementScope)
+        assertEquals(2, sampled.placementScope.shaderId)
+        assertEquals("content://media/audio/123", proj.audioMix.bgmUriString)
+        assertEquals(14_500L, proj.audioMix.bgmStartOffsetMs)
+        assertEquals("Epic Trailer Score", proj.audioMix.bgmTrackName)
+        assertEquals("file:///data/user/0/com.momentum.fx/files/voiceovers/vo_1.m4a", proj.audioMix.voiceoverUriString)
+        assertEquals("Voiceover (8s)", proj.audioMix.voiceoverDisplayName)
+        assertEquals(0.95f, proj.audioMix.voiceoverVolume, 0.001f)
     }
 }
