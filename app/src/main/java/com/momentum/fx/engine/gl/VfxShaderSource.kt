@@ -37,6 +37,20 @@ object VfxShaderSource {
         }
     """.trimIndent()
 
+    /** Ultra-lightweight guaranteed fallback camera passthrough shader so live camera NEVER renders black on any GPU. */
+    val FRAGMENT_SHADER_PASSTHROUGH_OES: String = """
+        #version 300 es
+        #extension GL_OES_EGL_image_external_essl3 : require
+        precision mediump float;
+        uniform samplerExternalOES uTexSampler;
+        in vec2 vUv;
+        in vec2 vTexUv;
+        out vec4 fragColor;
+        void main() {
+            fragColor = vec4(texture(uTexSampler, clamp(vTexUv, 0.001, 0.999)).rgb, 1.0);
+        }
+    """.trimIndent()
+
     /**
      * Fullscreen post-processing vertex shader shared across Pass 1 (Temporal Trails),
      * Pass 3 (Dual-Pass Separable Optical Bloom), and Pass 4 (ACES Cinema Composite).

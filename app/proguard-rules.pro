@@ -28,10 +28,18 @@
 -keep class androidx.media3.transformer.** { *; }
 -keep class androidx.camera.** { *; }
 
-# Keep Google ML Kit & MediaPipe bundled native vision wrappers safely under R8 Full Mode
+# Keep Google ML Kit, MediaPipe, Protobuf & AutoValue reflective/JNI classes safely under R8 Full Mode
 -keep class com.google.mlkit.** { *; }
 -keep class com.google.mediapipe.** { *; }
+-keep class * extends com.google.protobuf.GeneratedMessageLite { *; }
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
+    <fields>;
+    <methods>;
+}
+-keep class com.google.protobuf.** { *; }
+-keep class com.google.auto.value.** { *; }
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.mediapipe.**
+-dontwarn com.google.protobuf.**
 -dontwarn com.google.android.gms.**
 -dontwarn javax.lang.model.**

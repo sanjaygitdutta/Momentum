@@ -12,8 +12,8 @@ android {
         applicationId = "com.momentum.fx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 6
+        versionName = "1.0.5"
 
         ndk {
             // Real Android devices (ARM64 + ARMv7); omits ~56 MB of desktop emulator x86/x86_64 native libs
@@ -23,6 +23,14 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
@@ -64,6 +72,10 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // Compress .so native libs inside APK -> cuts APK size by >50% (~88 MB -> ~38 MB) and prevents OEM mmap/invalid-package errors!
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }

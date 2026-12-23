@@ -1,8 +1,10 @@
 package com.momentum.fx.engine.ai
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
+import android.os.Build
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.camera.core.ExperimentalGetImage
@@ -76,6 +78,23 @@ class SmartVisionTracker(
         const val NEURAL_MASK_H = 96
         private const val HAND_INPUT_SIZE = 160
         private const val HAND_MODEL_ASSET = "hand_landmarker.task"
+        private const val GUARD_PREFS = "momentum_vision_guard"
+        private const val KEY_MP_PROBE_PENDING = "mp_hand_probe_pending"
+        private const val KEY_MP_DISABLED = "mp_hand_disabled"
+        private const val KEY_SEG_PROBE_PENDING = "mlkit_seg_probe_pending"
+        private const val KEY_SEG_DISABLED = "mlkit_seg_disabled"
+
+        fun isNeuralHandDisabledOnDevice(context: Context): Boolean {
+            val prefs = context.applicationContext.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
+            return prefs.getBoolean(KEY_MP_DISABLED, false)
+        }
+
+        fun resetNativeCrashBreakers(context: Context) {
+            context.applicationContext.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .apply()
+        }
 
         /**
          * Computes identical center-crop UV scale factors shared by LiveVfxRenderer & SmartVisionTracker
@@ -130,42 +149,112 @@ class SmartVisionTracker(
     private var lastEyesMidY: Float? = null
     private var lastEyesScale: Float? = null
 
+    private val nativeLock = Any()
+    @Volatile
+    private var isClosed = false
+
     private var handLandmarker: HandLandmarker? = null
     private var segmenter: Segmenter? = null
     private var faceDetector: FaceDetector? = null
-    private var visionInitAttempted = false
+    private var handInitAttempted = false
+    private var handFirstInferenceVerified = false
+    private var segInitAttempted = false
+    private var segFirstInferenceVerified = false
+    private var faceInitAttempted = false
 
-    private fun ensureVisionClients() {
-        if (visionInitAttempted) return
-        visionInitAttempted = true
+    private fun isLowRam32BitDevice(ctx: Context): Boolean {
+        val is64Bit = Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        val totalRamGb = if (am != null) {
+            am.getMemoryInfo(memInfo)
+            memInfo.totalMem.toDouble() / (1024.0 * 1024.0 * 1024.0)
+        } else {
+            4.0
+        }
+        return (!is64Bit && totalRamGb < 3.5) || (am?.isLowRamDevice == true)
+    }
 
-        // 1) Bundled 21-Keypoint MediaPipe Neural Hand Landmarker (100% offline from assets/hand_landmarker.task)
-        appContext?.let { ctx ->
-            runCatching {
-                val baseOptions = BaseOptions.builder()
-                    .setModelAssetPath(HAND_MODEL_ASSET)
-                    .build()
-                val options = HandLandmarker.HandLandmarkerOptions.builder()
-                    .setBaseOptions(baseOptions)
-                    .setRunningMode(RunningMode.VIDEO)
-                    .setNumHands(2)
-                    .setMinHandDetectionConfidence(0.42f)
-                    .setMinHandPresenceConfidence(0.42f)
-                    .setMinTrackingConfidence(0.42f)
-                    .build()
-                handLandmarker = HandLandmarker.createFromOptions(ctx.applicationContext, options)
-            }
+    /**
+     * Lazy, isolated initialization of MediaPipe HandLandmarker with persistent C++ native crash-breaker!
+     * Never loads ML Kit Segmentation or Face Detection alongside Hands unless explicitly needed.
+     */
+    private fun ensureHandLandmarker(): HandLandmarker? {
+        if (isClosed) return null
+        if (handInitAttempted) return handLandmarker
+        handInitAttempted = true
+        val ctx = appContext?.applicationContext ?: return null
+
+        // Skip heavy C++ MediaPipe runtime on 32-bit low-RAM devices (<3.5GB) to prevent native address-space OOM
+        if (isLowRam32BitDevice(ctx)) return null
+
+        val prefs = ctx.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_MP_DISABLED, false)) return null
+        if (prefs.getBoolean(KEY_MP_PROBE_PENDING, false)) {
+            // Prior launch hard-crashed natively inside libmediapipe_tasks_vision_jni.so -> disable permanently on this device!
+            prefs.edit().putBoolean(KEY_MP_DISABLED, true).putBoolean(KEY_MP_PROBE_PENDING, false).commit()
+            return null
         }
 
-        // 2) ML Kit Neural Selfie Segmentation (person/hair/hand silhouette matte)
+        // Persist synchronous crash-probe marker BEFORE touching native JNI!
+        prefs.edit().putBoolean(KEY_MP_PROBE_PENDING, true).commit()
+        runCatching {
+            val baseOptions = BaseOptions.builder()
+                .setModelAssetPath(HAND_MODEL_ASSET)
+                .build()
+            val options = HandLandmarker.HandLandmarkerOptions.builder()
+                .setBaseOptions(baseOptions)
+                .setRunningMode(RunningMode.VIDEO)
+                .setNumHands(2)
+                .setMinHandDetectionConfidence(0.42f)
+                .setMinHandPresenceConfidence(0.42f)
+                .setMinTrackingConfidence(0.42f)
+                .build()
+            handLandmarker = HandLandmarker.createFromOptions(ctx, options)
+        }.onFailure {
+            prefs.edit().putBoolean(KEY_MP_PROBE_PENDING, false).apply()
+            handLandmarker = null
+        }
+        return handLandmarker
+    }
+
+    private fun markHandInferenceVerified() {
+        if (handFirstInferenceVerified) return
+        handFirstInferenceVerified = true
+        appContext?.applicationContext?.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
+            ?.edit()?.putBoolean(KEY_MP_PROBE_PENDING, false)?.apply()
+    }
+
+    private fun ensureSegmenter(): Segmenter? {
+        if (isClosed) return null
+        if (segInitAttempted) return segmenter
+        segInitAttempted = true
+        val ctx = appContext?.applicationContext ?: return null
+        if (isLowRam32BitDevice(ctx)) return null
+
+        val prefs = ctx.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_SEG_DISABLED, false)) return null
+        if (prefs.getBoolean(KEY_SEG_PROBE_PENDING, false)) {
+            prefs.edit().putBoolean(KEY_SEG_DISABLED, true).putBoolean(KEY_SEG_PROBE_PENDING, false).commit()
+            return null
+        }
+        prefs.edit().putBoolean(KEY_SEG_PROBE_PENDING, true).commit()
         runCatching {
             val segOpts = SelfieSegmenterOptions.Builder()
                 .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
                 .build()
             segmenter = Segmentation.getClient(segOpts)
+        }.onFailure {
+            prefs.edit().putBoolean(KEY_SEG_PROBE_PENDING, false).apply()
+            segmenter = null
         }
+        return segmenter
+    }
 
-        // 3) ML Kit Neural Face & Eye Detector (for Eye Lock mode)
+    private fun ensureFaceDetector(): FaceDetector? {
+        if (isClosed) return null
+        if (faceInitAttempted) return faceDetector
+        faceInitAttempted = true
         runCatching {
             val faceOpts = FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
@@ -174,9 +263,10 @@ class SmartVisionTracker(
                 .build()
             faceDetector = FaceDetection.getClient(faceOpts)
         }
+        return faceDetector
     }
 
-    fun reset() {
+    fun reset() = synchronized(nativeLock) {
         prevLuma = null
         bgLuma = null
         smoothX = 0.5f
@@ -194,7 +284,8 @@ class SmartVisionTracker(
         frameCounter = 0
     }
 
-    fun close() {
+    fun close() = synchronized(nativeLock) {
+        isClosed = true
         runCatching { handLandmarker?.close() }
         runCatching { segmenter?.close() }
         runCatching { faceDetector?.close() }
@@ -203,7 +294,9 @@ class SmartVisionTracker(
         segmenter = null
         faceDetector = null
         handBitmap = null
-        visionInitAttempted = false
+        handInitAttempted = false
+        segInitAttempted = false
+        faceInitAttempted = false
     }
 
     @OptIn(ExperimentalGetImage::class)
@@ -214,8 +307,14 @@ class SmartVisionTracker(
         viewportWidth: Int = 1080,
         viewportHeight: Int = 1920,
         needPersonMask: Boolean = false
-    ): VisionTrackingResult {
-        ensureVisionClients()
+    ): VisionTrackingResult = synchronized(nativeLock) {
+        if (isClosed) {
+            return VisionTrackingResult(
+                anchorX = smoothX, anchorY = smoothY, suggestedScale = smoothScale,
+                confidence = 0f, gesture = DetectedGesture.NONE, gestureImpulse = 0f,
+                maskWidth = GRID_W, maskHeight = GRID_H, personMaskBytes = ByteArray(GRID_W * GRID_H)
+            )
+        }
         frameCounter++
 
         val w = image.width
@@ -236,16 +335,19 @@ class SmartVisionTracker(
         val uvRowStride = uPlane.rowStride
         val uvPixStride = uPlane.pixelStride
 
-        // 1) Run Neural Selfie Segmentation ONLY when Behind-Person depth masking is active!
-        // Skipping segmentation during Front-Wrap palm fire saves ~35ms CPU/frame -> instant 30+ FPS hand tracking!
+        // 1) Run Neural Selfie Segmentation ONLY when Behind-Person depth masking is explicitly enabled!
         val mediaImage = image.image
-        if (mediaImage != null) {
-            val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
-
-            if (needPersonMask && (frameCounter % 2 == 0 || !hasCachedNeuralMask)) {
-                segmenter?.let { seg ->
+        if (mediaImage != null && needPersonMask) {
+            if (frameCounter % 2 == 0 || !hasCachedNeuralMask) {
+                ensureSegmenter()?.let { seg ->
                     runCatching {
+                        val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
                         val mask = Tasks.await(seg.process(inputImage), 34L, TimeUnit.MILLISECONDS)
+                        if (!segFirstInferenceVerified) {
+                            segFirstInferenceVerified = true
+                            appContext?.applicationContext?.getSharedPreferences(GUARD_PREFS, Context.MODE_PRIVATE)
+                                ?.edit()?.putBoolean(KEY_SEG_PROBE_PENDING, false)?.apply()
+                        }
                         val mw = mask.width
                         val mh = mask.height
                         val floatBuf = mask.buffer
@@ -271,94 +373,98 @@ class SmartVisionTracker(
                     }
                 }
             }
+        }
 
-            // Neural Face & Eye landmarks (only run when AI_FACE_EYES is active OR when HandLandmarker unavailable)
-            if (mode == TrackingMode.AI_FACE_EYES || handLandmarker == null) {
-                if (frameCounter % 2 == 1) {
-                    faceDetector?.let { det ->
-                        runCatching {
-                            val faces = Tasks.await(det.process(inputImage), 30L, TimeUnit.MILLISECONDS)
-                            val primaryFace = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
-                            if (primaryFace != null) {
-                                val b = primaryFace.boundingBox
-                                val rfW = rotW.toFloat().coerceAtLeast(1f)
-                                val rfH = rotH.toFloat().coerceAtLeast(1f)
-                                val leftCam = (b.left / rfW).coerceIn(0f, 1f)
-                                val rightCam = (b.right / rfW).coerceIn(0f, 1f)
-                                val topCam = (b.top / rfH).coerceIn(0f, 1f)
-                                val botCam = (b.bottom / rfH).coerceIn(0f, 1f)
+        // 2) PRIMARY PATH: Real MediaPipe 21-Keypoint Neural Hand Detection (isolated — never loads ML Kit unless needed!)
+        if (mode != TrackingMode.AI_FACE_EYES) {
+            val landmarker = ensureHandLandmarker()
+            if (landmarker != null) {
+                val bmp = fillOrientedCroppedHandBitmap(
+                    w = w, h = h, rotation = rotation,
+                    mirrorHorizontal = mirrorHorizontal,
+                    cropScaleX = cropScaleX, cropScaleY = cropScaleY,
+                    yBuf = yBuf, uBuf = uBuf, vBuf = vBuf,
+                    yRowStride = yRowStride, yPixStride = yPixStride,
+                    uvRowStride = uvRowStride, uvPixStride = uvPixStride
+                )
+                val ts = maxOf(lastVideoTimestampMs + 1L, SystemClock.uptimeMillis())
+                lastVideoTimestampMs = ts
 
-                                fun camToScreenX(cx: Float): Float {
-                                    val mirrored = if (mirrorHorizontal) 1f - cx else cx
-                                    return (0.5f + (mirrored - 0.5f) / cropScaleX).coerceIn(0f, 1f)
-                                }
-                                fun camToScreenY(cy: Float): Float {
-                                    return (0.5f + (cy - 0.5f) / cropScaleY).coerceIn(0f, 1f)
-                                }
-
-                                val sx1 = camToScreenX(leftCam)
-                                val sx2 = camToScreenX(rightCam)
-                                lastFaceBoxNorm = RectF(
-                                    minOf(sx1, sx2),
-                                    camToScreenY(topCam),
-                                    maxOf(sx1, sx2),
-                                    camToScreenY(botCam)
-                                )
-                                val le = primaryFace.getLandmark(FaceLandmark.LEFT_EYE)?.position
-                                val re = primaryFace.getLandmark(FaceLandmark.RIGHT_EYE)?.position
-                                if (le != null && re != null) {
-                                    lastEyesMidX = camToScreenX((le.x + re.x) * 0.5f / rfW).coerceIn(0.08f, 0.92f)
-                                    lastEyesMidY = camToScreenY((le.y + re.y) * 0.5f / rfH).coerceIn(0.08f, 0.90f)
-                                    val eyeDist = hypot((re.x - le.x).toDouble(), (re.y - le.y).toDouble()).toFloat() / (rfW * cropScaleX)
-                                    lastEyesScale = (eyeDist * 5.2f).coerceIn(0.65f, 1.85f)
-                                } else {
-                                    val fb = lastFaceBoxNorm!!
-                                    lastEyesMidX = fb.centerX()
-                                    lastEyesMidY = fb.top + fb.height() * 0.38f
-                                    lastEyesScale = (fb.width() * 3.0f).coerceIn(0.70f, 1.75f)
-                                }
-                            } else {
-                                lastFaceBoxNorm = null
-                                lastEyesMidX = null
-                                lastEyesMidY = null
-                            }
-                        }
+                val detectedHands = runCatching {
+                    val mpImage = BitmapImageBuilder(bmp).build()
+                    val mpResult = landmarker.detectForVideo(mpImage, ts)
+                    markHandInferenceVerified()
+                    mpResult.landmarks().map { handLms ->
+                        handLms.map { lm -> HandPoint2D(lm.x(), lm.y()) }
                     }
+                }.getOrNull()
+
+                if (detectedHands != null) {
+                    return analyzeNeuralHandLandmarks(
+                        hands = detectedHands,
+                        mode = mode,
+                        maskBytes = if (hasCachedNeuralMask) neuralMaskBytes.copyOf() else ByteArray(NEURAL_MASK_W * NEURAL_MASK_H),
+                        maskW = NEURAL_MASK_W,
+                        maskH = NEURAL_MASK_H,
+                        isNeuralMask = hasCachedNeuralMask
+                    )
                 }
             }
         }
 
-        // 2) PRIMARY PATH: Real MediaPipe 21-Keypoint Neural Hand Detection (for Palm / Two-Hand modes!)
-        val landmarker = handLandmarker
-        if (landmarker != null && mode != TrackingMode.AI_FACE_EYES) {
-            val bmp = fillOrientedCroppedHandBitmap(
-                w = w, h = h, rotation = rotation,
-                mirrorHorizontal = mirrorHorizontal,
-                cropScaleX = cropScaleX, cropScaleY = cropScaleY,
-                yBuf = yBuf, uBuf = uBuf, vBuf = vBuf,
-                yRowStride = yRowStride, yPixStride = yPixStride,
-                uvRowStride = uvRowStride, uvPixStride = uvPixStride
-            )
-            val ts = maxOf(lastVideoTimestampMs + 1L, SystemClock.uptimeMillis())
-            lastVideoTimestampMs = ts
+        // 3) EYE-LOCK OR SAFE PURE-KOTLIN FALLBACK (runs ML Kit Face Detector lazily ONLY when needed!)
+        if (mediaImage != null && (mode == TrackingMode.AI_FACE_EYES || handLandmarker == null)) {
+            if (frameCounter % 2 == 1) {
+                ensureFaceDetector()?.let { det ->
+                    runCatching {
+                        val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
+                        val faces = Tasks.await(det.process(inputImage), 30L, TimeUnit.MILLISECONDS)
+                        val primaryFace = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+                        if (primaryFace != null) {
+                            val b = primaryFace.boundingBox
+                            val rfW = rotW.toFloat().coerceAtLeast(1f)
+                            val rfH = rotH.toFloat().coerceAtLeast(1f)
+                            val leftCam = (b.left / rfW).coerceIn(0f, 1f)
+                            val rightCam = (b.right / rfW).coerceIn(0f, 1f)
+                            val topCam = (b.top / rfH).coerceIn(0f, 1f)
+                            val botCam = (b.bottom / rfH).coerceIn(0f, 1f)
 
-            val detectedHands = runCatching {
-                val mpImage = BitmapImageBuilder(bmp).build()
-                val mpResult = landmarker.detectForVideo(mpImage, ts)
-                mpResult.landmarks().map { handLms ->
-                    handLms.map { lm -> HandPoint2D(lm.x(), lm.y()) }
+                            fun camToScreenX(cx: Float): Float {
+                                val mirrored = if (mirrorHorizontal) 1f - cx else cx
+                                return (0.5f + (mirrored - 0.5f) / cropScaleX).coerceIn(0f, 1f)
+                            }
+                            fun camToScreenY(cy: Float): Float {
+                                return (0.5f + (cy - 0.5f) / cropScaleY).coerceIn(0f, 1f)
+                            }
+
+                            val sx1 = camToScreenX(leftCam)
+                            val sx2 = camToScreenX(rightCam)
+                            val fb = RectF(
+                                minOf(sx1, sx2),
+                                camToScreenY(topCam),
+                                maxOf(sx1, sx2),
+                                camToScreenY(botCam)
+                            )
+                            lastFaceBoxNorm = fb
+                            val le = primaryFace.getLandmark(FaceLandmark.LEFT_EYE)?.position
+                            val re = primaryFace.getLandmark(FaceLandmark.RIGHT_EYE)?.position
+                            if (le != null && re != null) {
+                                lastEyesMidX = camToScreenX((le.x + re.x) * 0.5f / rfW).coerceIn(0.08f, 0.92f)
+                                lastEyesMidY = camToScreenY((le.y + re.y) * 0.5f / rfH).coerceIn(0.08f, 0.90f)
+                                val eyeDist = hypot((re.x - le.x).toDouble(), (re.y - le.y).toDouble()).toFloat() / (rfW * cropScaleX)
+                                lastEyesScale = (eyeDist * 5.2f).coerceIn(0.65f, 1.85f)
+                            } else {
+                                lastEyesMidX = fb.centerX()
+                                lastEyesMidY = fb.top + fb.height() * 0.38f
+                                lastEyesScale = (fb.width() * 3.0f).coerceIn(0.70f, 1.75f)
+                            }
+                        } else {
+                            lastFaceBoxNorm = null
+                            lastEyesMidX = null
+                            lastEyesMidY = null
+                        }
+                    }
                 }
-            }.getOrNull()
-
-            if (detectedHands != null) {
-                return analyzeNeuralHandLandmarks(
-                    hands = detectedHands,
-                    mode = mode,
-                    maskBytes = if (hasCachedNeuralMask) neuralMaskBytes.copyOf() else ByteArray(NEURAL_MASK_W * NEURAL_MASK_H),
-                    maskW = NEURAL_MASK_W,
-                    maskH = NEURAL_MASK_H,
-                    isNeuralMask = hasCachedNeuralMask
-                )
             }
         }
 

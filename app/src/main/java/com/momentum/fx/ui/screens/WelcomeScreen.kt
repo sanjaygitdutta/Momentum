@@ -635,6 +635,7 @@ private fun FloatingCinemaEmbers(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        if (w < 2f || h < 2f) return@Canvas
         for (i in 0 until 22) {
             val seedX = ((i * 47 + 13) % 94) / 100f + 0.03f
             val speed = 0.65f + (i % 4) * 0.22f

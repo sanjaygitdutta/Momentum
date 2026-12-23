@@ -54,7 +54,8 @@ private class GlFboTarget(
  * with automatic zero-crash direct fallback if any FBO allocation fails on an unusual GPU.
  */
 class LiveVfxRenderer(
-    private val onSurfaceTextureReady: ((SurfaceTexture) -> Unit)? = null
+    private val onSurfaceTextureReady: ((SurfaceTexture) -> Unit)? = null,
+    private val onGlDiagnostic: ((String) -> Unit)? = null
 ) : GLSurfaceView.Renderer {
 
     private val paramsRef = AtomicReference(VfxRenderParams())
@@ -69,9 +70,16 @@ class LiveVfxRenderer(
 
     // GL Programs
     private var sceneProgramId = 0
+    private var passthroughProgramId = 0
     private var trailProgramId = 0
     private var bloomProgramId = 0
     private var compositeProgramId = 0
+
+    // Passthrough fallback uniforms
+    private var locPassTexMatrix = -1
+    private var locPassMirrorX = -1
+    private var locPassCropScale = -1
+    private var locPassTexSampler = -1
 
     // External Camera/Video + Neural Person Mask textures
     private var externalTexId = 0
@@ -193,6 +201,14 @@ class LiveVfxRenderer(
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        try {
+            onSurfaceCreatedInternal()
+        } catch (t: Throwable) {
+            onGlDiagnostic?.invoke("GL init recovered (${t.javaClass.simpleName})")
+        }
+    }
+
+    private fun onSurfaceCreatedInternal() {
         GLES30.glClearColor(0.02f, 0.03f, 0.06f, 1.0f)
         startTimeMs = SystemClock.elapsedRealtime()
         lastFrameMs = startTimeMs
@@ -209,6 +225,14 @@ class LiveVfxRenderer(
             GlUtils.createProgram(
                 VfxShaderSource.VERTEX_SHADER_PREVIEW,
                 VfxShaderSource.buildFragmentShader(useExternalOes = true)
+            )
+        }.onFailure { err ->
+            onGlDiagnostic?.invoke("FX shader fallback (${err.message?.take(60) ?: "GLSL"})")
+        }.getOrDefault(0)
+        passthroughProgramId = runCatching {
+            GlUtils.createProgram(
+                VfxShaderSource.VERTEX_SHADER_PREVIEW,
+                VfxShaderSource.FRAGMENT_SHADER_PASSTHROUGH_OES
             )
         }.getOrDefault(0)
         trailProgramId = runCatching {
@@ -262,13 +286,19 @@ class LiveVfxRenderer(
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        viewportWidth = width.coerceAtLeast(1)
-        viewportHeight = height.coerceAtLeast(1)
-        GLES30.glViewport(0, 0, viewportWidth, viewportHeight)
-        allocateFboPipeline(viewportWidth, viewportHeight)
+        runCatching {
+            viewportWidth = width.coerceAtLeast(1)
+            viewportHeight = height.coerceAtLeast(1)
+            GLES30.glViewport(0, 0, viewportWidth, viewportHeight)
+            allocateFboPipeline(viewportWidth, viewportHeight)
+        }
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        runCatching { onDrawFrameInternal() }
+    }
+
+    private fun onDrawFrameInternal() {
         val st = surfaceTexture
         if (st != null && frameAvailable.compareAndSet(true, false)) {
             runCatching {
@@ -278,29 +308,32 @@ class LiveVfxRenderer(
         }
 
         pendingMaskRef.getAndSet(null)?.let { mask ->
-            val existing = maskUploadBuffer
-            val buf = if (existing != null && existing.capacity() >= mask.bytes.size) {
-                existing.clear()
-                existing
-            } else {
-                ByteBuffer.allocateDirect(mask.bytes.size).also { maskUploadBuffer = it }
+            val expectedBytes = mask.width * mask.height
+            if (mask.width > 0 && mask.height > 0 && mask.bytes.size >= expectedBytes) {
+                val existing = maskUploadBuffer
+                val buf = if (existing != null && existing.capacity() >= expectedBytes) {
+                    existing.clear()
+                    existing
+                } else {
+                    ByteBuffer.allocateDirect(expectedBytes).also { maskUploadBuffer = it }
+                }
+                buf.put(mask.bytes, 0, expectedBytes)
+                buf.position(0)
+                GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTexId)
+                GLES30.glTexImage2D(
+                    GLES30.GL_TEXTURE_2D,
+                    0,
+                    GLES30.GL_R8,
+                    mask.width,
+                    mask.height,
+                    0,
+                    GLES30.GL_RED,
+                    GLES30.GL_UNSIGNED_BYTE,
+                    buf
+                )
+                hasUploadedMask = true
             }
-            buf.put(mask.bytes)
-            buf.position(0)
-            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTexId)
-            GLES30.glTexImage2D(
-                GLES30.GL_TEXTURE_2D,
-                0,
-                GLES30.GL_R8,
-                mask.width,
-                mask.height,
-                0,
-                GLES30.GL_RED,
-                GLES30.GL_UNSIGNED_BYTE,
-                buf
-            )
-            hasUploadedMask = true
         }
 
         val nowMs = SystemClock.elapsedRealtime()
@@ -465,16 +498,29 @@ class LiveVfxRenderer(
         ignition: Float,
         trailTexId: Int
     ) {
-        if (sceneProgramId == 0) return
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        GLES30.glUseProgram(sceneProgramId)
-
         val (camW, camH) = cameraSizeRef.get()
         val (cropX, cropY) = if (params.hasExternalVideo && camW > 0 && camH > 0) {
             SmartVisionTracker.computeCenterCropScale(camW, camH, viewportWidth, viewportHeight)
         } else {
             1f to 1f
         }
+
+        if (sceneProgramId == 0) {
+            if (passthroughProgramId != 0 && params.hasExternalVideo) {
+                GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+                GLES30.glUseProgram(passthroughProgramId)
+                GLES30.glUniformMatrix4fv(locPassTexMatrix, 1, false, texMatrix, 0)
+                GLES30.glUniform1i(locPassMirrorX, if (params.mirrorHorizontal) 1 else 0)
+                GLES30.glUniform2f(locPassCropScale, cropX, cropY)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexId)
+                GLES30.glUniform1i(locPassTexSampler, 0)
+                drawFullscreenQuad()
+            }
+            return
+        }
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        GLES30.glUseProgram(sceneProgramId)
 
         GLES30.glUniformMatrix4fv(locTexMatrix, 1, false, texMatrix, 0)
         GLES30.glUniform1i(locMirrorX, if (params.mirrorHorizontal) 1 else 0)
@@ -656,25 +702,30 @@ class LiveVfxRenderer(
     }
 
     /**
-     * Must be invoked on the OpenGL render thread (via GLSurfaceView.queueEvent) to safely delete GPU handles.
+     * Must be invoked on the OpenGL render thread (via GLSurfaceView.queueEvent) to safely delete GPU handles
+     * and release SurfaceTexture without racing onDrawFrame().
      */
     fun releaseGlResources() {
-        releaseFbos()
-        val textures = intArrayOf(externalTexId, maskTexId).filter { it != 0 }.toIntArray()
-        if (textures.isNotEmpty()) {
-            GLES30.glDeleteTextures(textures.size, textures, 0)
-            externalTexId = 0
-            maskTexId = 0
+        runCatching {
+            releaseFbos()
+            releaseSurfaceTexture()
+            val textures = intArrayOf(externalTexId, maskTexId).filter { it != 0 }.toIntArray()
+            if (textures.isNotEmpty()) {
+                GLES30.glDeleteTextures(textures.size, textures, 0)
+                externalTexId = 0
+                maskTexId = 0
+            }
+            listOf(sceneProgramId, passthroughProgramId, trailProgramId, bloomProgramId, compositeProgramId)
+                .filter { it != 0 }
+                .forEach { GLES30.glDeleteProgram(it) }
+            sceneProgramId = 0
+            passthroughProgramId = 0
+            trailProgramId = 0
+            bloomProgramId = 0
+            compositeProgramId = 0
+            maskUploadBuffer = null
+            hasUploadedMask = false
         }
-        listOf(sceneProgramId, trailProgramId, bloomProgramId, compositeProgramId)
-            .filter { it != 0 }
-            .forEach { GLES30.glDeleteProgram(it) }
-        sceneProgramId = 0
-        trailProgramId = 0
-        bloomProgramId = 0
-        compositeProgramId = 0
-        maskUploadBuffer = null
-        hasUploadedMask = false
     }
 
     fun releaseSurfaceTexture() {
@@ -715,6 +766,14 @@ class LiveVfxRenderer(
                 locColor2[i] = GLES30.glGetUniformLocation(sceneProgramId, "uColor2[$i]")
                 locRealism[i] = GLES30.glGetUniformLocation(sceneProgramId, "uRealism[$i]")
             }
+        }
+
+        // Passthrough fallback uniforms
+        if (passthroughProgramId != 0) {
+            locPassTexMatrix = GLES30.glGetUniformLocation(passthroughProgramId, "uTexMatrix")
+            locPassMirrorX = GLES30.glGetUniformLocation(passthroughProgramId, "uMirrorX")
+            locPassCropScale = GLES30.glGetUniformLocation(passthroughProgramId, "uCamCropScale")
+            locPassTexSampler = GLES30.glGetUniformLocation(passthroughProgramId, "uTexSampler")
         }
 
         // Pass 1 Trail uniforms

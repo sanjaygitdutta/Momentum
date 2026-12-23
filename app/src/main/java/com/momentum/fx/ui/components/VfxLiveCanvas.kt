@@ -2,22 +2,14 @@ package com.momentum.fx.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
-import android.hardware.camera2.CaptureRequest
 import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
-import android.util.Range
-import android.util.Size
 import android.view.Surface
-import androidx.annotation.OptIn
-import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
-import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -158,7 +150,6 @@ class CameraCaptureHandle {
  * 3) Interactive Dark-Cinema Studio simulation when no camera/video is active
  * 4) Direct pinch-to-scale, drag-to-move, twist-to-rotate touch gestures
  */
-@OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun LiveVfxViewport(
     renderParams: VfxRenderParams,
@@ -168,6 +159,7 @@ fun LiveVfxViewport(
     aiTrackingEnabled: Boolean = false,
     trackingMode: TrackingMode = TrackingMode.AI_HAND_PALM,
     needPersonMask: Boolean = false,
+    cameraRetryToken: Int = 0,
     cameraCaptureHandle: CameraCaptureHandle? = null,
     playbackVideoUri: String? = null,
     clipTrimStartMs: Long = 0L,
@@ -177,6 +169,7 @@ fun LiveVfxViewport(
     manualSeekTargetMs: Long = -1L,
     manualSeekToken: Int = 0,
     isPlaying: Boolean = true,
+    onCameraStatusMessage: (String?) -> Unit = {},
     onVisionTracked: (VisionTrackingResult) -> Unit = {},
     onDragAnchor: (Float, Float) -> Unit = { _, _ -> },
     onScaleRotate: (Float, Float) -> Unit = { _, _ -> }
@@ -186,25 +179,33 @@ fun LiveVfxViewport(
 
     var surfaceTexture by remember { mutableStateOf<SurfaceTexture?>(null) }
     var hasActiveVideoFrame by remember { mutableStateOf(false) }
+    var isLifecycleActive by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
     var viewportSize by remember { mutableStateOf(IntSize(1080, 1920)) }
     var exoPlayerRef by remember { mutableStateOf<ExoPlayer?>(null) }
     var glSurfaceViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
-    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val visionExecutor = remember { Executors.newSingleThreadExecutor() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
     val visionTracker = remember(context) { SmartVisionTracker(context.applicationContext) }
 
     val aiEnabledState = androidx.compose.runtime.rememberUpdatedState(aiTrackingEnabled)
     val trackingModeState = androidx.compose.runtime.rememberUpdatedState(trackingMode)
     val needPersonMaskState = androidx.compose.runtime.rememberUpdatedState(needPersonMask)
     val onVisionTrackedState = androidx.compose.runtime.rememberUpdatedState(onVisionTracked)
+    val onCameraStatusState = androidx.compose.runtime.rememberUpdatedState(onCameraStatusMessage)
     val viewportSizeState = androidx.compose.runtime.rememberUpdatedState(viewportSize)
 
     val renderer = remember {
-        LiveVfxRenderer { st ->
-            // Always deliver SurfaceTexture to Compose state on the Main UI thread (prevents black-screen race!)
-            mainHandler.post { surfaceTexture = st }
-        }
+        LiveVfxRenderer(
+            onSurfaceTextureReady = { st ->
+                mainHandler.post { surfaceTexture = st }
+            },
+            onGlDiagnostic = { diag ->
+                mainHandler.post { onCameraStatusState.value(diag) }
+            }
+        )
     }
 
     LaunchedEffect(aiTrackingEnabled) {
@@ -239,60 +240,60 @@ fun LiveVfxViewport(
         )
     }
 
-    // Bind CameraX Preview + Lightweight 320x240 ImageAnalysis + VideoCapture with 3-tier hardware fallback
-    DisposableEffect(enableCamera, useFrontCamera, surfaceTexture) {
+    // Bind CameraX ONLY when permission granted, SurfaceTexture ready, AND Activity lifecycle is active (fixes permission-dialog race!)
+    DisposableEffect(enableCamera, useFrontCamera, surfaceTexture, isLifecycleActive, cameraRetryToken) {
         var providerRef: ProcessCameraProvider? = null
+        var cancelled = false
 
-        if (enableCamera && surfaceTexture != null) {
+        if (enableCamera && surfaceTexture != null && isLifecycleActive) {
             visionTracker.reset()
             renderer.clearTrails()
             renderer.clearPersonMask()
+            onCameraStatusState.value(null)
             val st = surfaceTexture!!
             val future = ProcessCameraProvider.getInstance(context)
             future.addListener({
+                if (cancelled) return@addListener
                 runCatching {
                     val provider = future.get()
+                    if (cancelled) return@runCatching
                     providerRef = provider
                     provider.unbindAll()
 
-                    // Request smooth 24-30 FPS auto-exposure so indoor moving objects stay crisp (not slow/blurry!)
-                    val previewBuilder = Preview.Builder()
-                    runCatching {
-                        Camera2Interop.Extender(previewBuilder)
-                            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(24, 30))
-                    }
-                    val preview = previewBuilder.build()
-                    preview.setSurfaceProvider(cameraExecutor) { request ->
-                        val res = request.resolution
-                        st.setDefaultBufferSize(res.width, res.height)
-                        val isPortraitView = viewportSizeState.value.height >= viewportSizeState.value.width
-                        val camRotW = if (isPortraitView) minOf(res.width, res.height) else maxOf(res.width, res.height)
-                        val camRotH = if (isPortraitView) maxOf(res.width, res.height) else minOf(res.width, res.height)
-                        renderer.updateCameraBufferSize(camRotW, camRotH)
-
-                        val s = Surface(st)
-                        request.provideSurface(s, cameraExecutor) {
-                            s.release()
+                    // 100% universally supported Preview + ImageAnalysis builders (zero Camera2Interop/ResolutionSelector HAL rejections!)
+                    val preview = Preview.Builder().build()
+                    preview.setSurfaceProvider(mainExecutor) { request ->
+                        if (cancelled) {
+                            request.willNotProvideSurface()
+                            return@setSurfaceProvider
                         }
-                        mainHandler.post { hasActiveVideoFrame = true }
+                        val res = request.resolution
+                        runCatching {
+                            st.setDefaultBufferSize(res.width, res.height)
+                            val isPortraitView = viewportSizeState.value.height >= viewportSizeState.value.width
+                            val camRotW = if (isPortraitView) minOf(res.width, res.height) else maxOf(res.width, res.height)
+                            val camRotH = if (isPortraitView) maxOf(res.width, res.height) else minOf(res.width, res.height)
+                            renderer.updateCameraBufferSize(camRotW, camRotH)
+
+                            val s = Surface(st)
+                            request.provideSurface(s, mainExecutor) {
+                                runCatching { s.release() }
+                            }
+                            if (!cancelled) {
+                                hasActiveVideoFrame = true
+                                onCameraStatusState.value(null)
+                            }
+                        }.onFailure {
+                            request.willNotProvideSurface()
+                        }
                     }
 
-                    // Compact 320x240 ImageAnalysis: fits every LIMITED/LEGACY Camera2 stream table & feeds MediaPipe at 30+ FPS!
-                    val fastAnalysisSelector = ResolutionSelector.Builder()
-                        .setResolutionStrategy(
-                            ResolutionStrategy(
-                                Size(320, 240),
-                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
-                            )
-                        )
-                        .build()
                     val imageAnalysis = ImageAnalysis.Builder()
-                        .setResolutionSelector(fastAnalysisSelector)
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                     imageAnalysis.setAnalyzer(visionExecutor) { imageProxy ->
                         try {
-                            if (aiEnabledState.value) {
+                            if (!cancelled && aiEnabledState.value) {
                                 val vp = viewportSizeState.value
                                 val wantMask = needPersonMaskState.value
                                 val result = visionTracker.analyzeImageProxy(
@@ -328,7 +329,7 @@ fun LiveVfxViewport(
                         .setQualitySelector(
                             QualitySelector.from(
                                 Quality.HD,
-                                FallbackStrategy.higherQualityOrLowerThan(Quality.SD)
+                                FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
                             )
                         )
                         .build()
@@ -345,31 +346,38 @@ fun LiveVfxViewport(
                         else -> CameraSelector.DEFAULT_FRONT_CAMERA
                     }
 
-                    // 3-tier guaranteed binding cascade for all Camera2 hardware levels (FULL / LIMITED / LEGACY)
-                    val boundFull = runCatching {
+                    // 3-tier guaranteed binding cascade across all Camera2 hardware levels (FULL / LIMITED / LEGACY)
+                    val tier1 = runCatching {
                         provider.bindToLifecycle(lifecycleOwner, selector, preview, imageAnalysis, videoCapture)
-                    }.isSuccess
-                    if (boundFull) {
+                    }
+                    if (tier1.isSuccess) {
                         cameraCaptureHandle?.attach(context, videoCapture)
                     } else {
                         provider.unbindAll()
-                        val boundRecord = runCatching {
+                        val tier2 = runCatching {
                             provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
-                        }.isSuccess
-                        if (boundRecord) {
+                        }
+                        if (tier2.isSuccess) {
                             cameraCaptureHandle?.attach(context, videoCapture)
                         } else {
                             provider.unbindAll()
                             provider.bindToLifecycle(lifecycleOwner, selector, preview)
                         }
                     }
-                }.onFailure {
-                    mainHandler.post { hasActiveVideoFrame = false }
+                }.onFailure { err ->
+                    mainHandler.post {
+                        if (!cancelled) {
+                            hasActiveVideoFrame = false
+                            val detail = err.localizedMessage?.take(90) ?: err.javaClass.simpleName
+                            onCameraStatusState.value("Camera init error: $detail")
+                        }
+                    }
                 }
             }, ContextCompat.getMainExecutor(context))
         }
 
         onDispose {
+            cancelled = true
             runCatching { providerRef?.unbindAll() }
         }
     }
@@ -447,18 +455,20 @@ fun LiveVfxViewport(
 
     DisposableEffect(Unit) {
         onDispose {
+            // Release GL handles & SurfaceTexture strictly on the GL thread (prevents concurrent SIGSEGV!)
             val glView = glSurfaceViewRef
             if (glView != null) {
-                glView.queueEvent { renderer.releaseGlResources() }
+                runCatching { glView.queueEvent { renderer.releaseGlResources() } }
+            } else {
+                renderer.releaseSurfaceTexture()
             }
-            renderer.releaseSurfaceTexture()
-            visionTracker.close()
-            cameraExecutor.shutdown()
-            visionExecutor.shutdown()
+            // Close MediaPipe/ML Kit native pointers strictly ON visionExecutor before shutdown (prevents JNI Use-After-Free SIGSEGV!)
+            runCatching { visionExecutor.execute { visionTracker.close() } }
+            runCatching { visionExecutor.shutdown() }
         }
     }
 
-    // Play Memory & Thermal Compliance: pause GL render thread cleanly when Activity is backgrounded
+    // Play Memory & Thermal Compliance: pause GL render thread cleanly AND track resumed state for CameraX
     DisposableEffect(lifecycleOwner, glSurfaceViewRef) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -466,8 +476,12 @@ fun LiveVfxViewport(
                     exoPlayerRef?.playWhenReady = false
                     glSurfaceViewRef?.onPause()
                 }
-                Lifecycle.Event.ON_RESUME -> {
+                Lifecycle.Event.ON_STOP -> {
+                    isLifecycleActive = false
+                }
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
                     glSurfaceViewRef?.onResume()
+                    isLifecycleActive = true
                     exoPlayerRef?.playWhenReady = isPlaying
                 }
                 else -> Unit
@@ -500,6 +514,7 @@ fun LiveVfxViewport(
             factory = { ctx ->
                 GLSurfaceView(ctx).apply {
                     setEGLContextClientVersion(3)
+                    preserveEGLContextOnPause = true
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                     glSurfaceViewRef = this

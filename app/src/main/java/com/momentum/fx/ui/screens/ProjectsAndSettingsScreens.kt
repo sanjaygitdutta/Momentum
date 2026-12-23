@@ -1,7 +1,11 @@
 package com.momentum.fx.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +47,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,8 +60,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.momentum.fx.BuildConfig
+import com.momentum.fx.MomentumApp
 import com.momentum.fx.domain.DirectorProject
 import com.momentum.fx.domain.VfxCatalog
+import com.momentum.fx.engine.ai.SmartVisionTracker
 import com.momentum.fx.ui.MomentumUiState
 import com.momentum.fx.ui.components.CinematicAmbientBackdrop
 import com.momentum.fx.ui.components.GlassCard
@@ -391,6 +402,80 @@ fun SettingsScreen(
 
                     Text("Gallery Folder: Movies/MomentumFX", color = MomentumColors.TextSecondary, fontSize = 11.sp)
                     Text("Engine: 37 OpenGL ES 3.0 Shaders • 195 Countries • Media3 • R8 Optimized", color = MomentumColors.TextMuted, fontSize = 10.sp)
+                }
+            }
+
+            // Device Diagnostics & Last Crash Log Card (for instant troubleshooting on any Android phone)
+            var crashLogText by remember { mutableStateOf(MomentumApp.readLastCrashLog(context)) }
+            var copiedCrash by remember { mutableStateOf(false) }
+            var neuralSafeMode by remember { mutableStateOf(SmartVisionTracker.isNeuralHandDisabledOnDevice(context)) }
+
+            GlassCard(
+                cornerRadius = 20.dp,
+                accentGlow = if (crashLogText != null) MomentumColors.CrimsonLaser else MomentumColors.SolarOrange,
+                contentPadding = PaddingValues(16.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Device Stability & Diagnostics", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} • ${Build.MANUFACTURER} ${Build.MODEL} • Android ${Build.VERSION.RELEASE} (${Build.SUPPORTED_ABIS.firstOrNull() ?: "ARM"})",
+                        color = MomentumColors.TextSecondary,
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = if (neuralSafeMode) "Hand AI: Safe Compatibility Mode (Auto-protected)" else "Hand AI: 21-Keypoint Neural Engine Ready",
+                        color = if (neuralSafeMode) MomentumColors.ArcaneGold else MomentumColors.EmeraldGlow,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (neuralSafeMode) {
+                        OutlinedButton(
+                            onClick = {
+                                SmartVisionTracker.resetNativeCrashBreakers(context)
+                                neuralSafeMode = false
+                            },
+                            border = BorderStroke(1.dp, MomentumColors.ArcaneGold.copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Re-test Neural Hand Engine", color = MomentumColors.ArcaneGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (crashLogText != null) {
+                        Text(
+                            text = crashLogText!!.take(600),
+                            color = Color(0xFFFFB4BE),
+                            fontSize = 10.sp,
+                            maxLines = 10
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("MomentumFX Crash Log", crashLogText))
+                                    copiedCrash = true
+                                },
+                                border = BorderStroke(1.dp, MomentumColors.NeonCyan),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (copiedCrash) "Copied!" else "Copy Crash Log", color = MomentumColors.NeonCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    MomentumApp.clearLastCrashLog(context)
+                                    crashLogText = null
+                                    copiedCrash = false
+                                },
+                                border = BorderStroke(1.dp, MomentumColors.StrokeSubtle),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Clear", color = MomentumColors.TextSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    } else {
+                        Text("No unhandled crashes recorded on this device.", color = MomentumColors.TextMuted, fontSize = 11.sp)
+                    }
                 }
             }
         }

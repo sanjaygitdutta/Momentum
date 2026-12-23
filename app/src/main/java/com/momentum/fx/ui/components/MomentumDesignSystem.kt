@@ -86,6 +86,7 @@ fun CinematicAmbientBackdrop(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
+            if (w < 2f || h < 2f) return@Canvas
             val blob1 = Offset(w * (0.22f + 0.08f * cos(drift)), h * (0.12f + 0.05f * sin(drift)))
             val blob2 = Offset(w * (0.82f + 0.07f * sin(drift)), h * (0.38f + 0.06f * cos(drift)))
 
@@ -325,6 +326,7 @@ fun MomentumBrandMark(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = this.size.width
             val h = this.size.height
+            if (w < 2f || h < 2f) return@Canvas
             val cx = w * 0.5f
             val cy = h * 0.5f
 

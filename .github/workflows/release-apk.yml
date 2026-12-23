@@ -67,12 +67,14 @@ jobs:
 
             Download **`${{ steps.apk.outputs.apk_name }}`** below to install directly on any Android 8.0+ phone, foldable, or tablet.
 
+            > **Upgrade tip:** If you installed an earlier GitHub CI test APK (`v1.0.0–v1.0.3`), uninstall the older version first before installing this APK (each GitHub Actions runner signs with a fresh debug key).
+
             ### Highlights
-            - **Full-Screen TikTok/Reels-Style Pro Magic Cam**: Edge-to-edge live camera viewfinder (no bottom tab bar clutter), clean 1-row top bar, clearly labeled right-side pro rail (`Rear/Front`, `AI`, `Timer`, `FX`), and spacious bottom shutter dock (`Gallery` | `Record` | `Flip`)
-            - **60 FPS GPU Fireball + 30+ FPS MediaPipe 21-Keypoint Hand Tracking**: Bounding-box shader early-exit (~35× faster GPU), `720p` live FBO fillrate, `24–30 FPS` Camera2 AE target, `160×160` offline MediaPipe hand fast-path, and 3-tier CameraX hardware fallback cascade
-            - **Ultra-Realistic #1 Inferno Palm Fireball**: Curl-noise fluid flames, 900K–6500K blackbody core, Beer-Lambert opaque dark soot smoke, convective heat-haze background refraction, 3D Sobel directional hand/face relighting, closed-fist smolder physics & clean warm Fire Foley (zero auto hush-hush sound on tap!)
-            - **203 Live 60fps GPU VFX** across **10 Categories** (**44 Free / 159 Pro**, including 36 Superhero Powers & 63 Global Festivals across 195 countries)
-            - **R8 Full Mode Shrunk (single DEX ~8.26 MB, ARM64 + ARMv7)** — Google Play 2027 compliant
+            - **Cross-Device Crash Hardening**: Isolated lazy native AI loading (never loads MediaPipe + ML Kit simultaneously), persistent C++ native crash-breaker with automatic safe fallback on 32-bit/low-RAM phones, Protobuf/AutoValue R8 keep rules, thread-safe JNI/GL teardown, zero-size Compose gradient guards & built-in **Settings → Crash Log** diagnostic viewer
+            - **Reliable Camera Init & Permission Hand-Off**: `preserveEGLContextOnPause`, strict lifecycle/cancellation guards, universally compatible CameraX builders with 3-tier hardware fallback, OES passthrough safety shader & 1-tap **Retry Camera** diagnostics
+            - **50% Smaller APK (~41.8 MB) & v2+v3 Verified**: Compressed `.so` packaging (`useLegacyPackaging = true`) eliminates OEM native-lib install failures while keeping **offline 21-keypoint MediaPipe Hands + ML Kit** fully bundled
+            - **Full-Screen TikTok/Reels-Style Pro Magic Cam**: Edge-to-edge live camera viewfinder, clean 1-row top bar, clearly labeled right-side pro rail (`Rear/Front`, `AI`, `Timer`, `FX`), and spacious bottom shutter dock (`Gallery` | `Record` | `Flip`)
+            - **203 Live 60fps GPU VFX** across **10 Categories** (**44 Free / 159 Pro**, single DEX < 10 MB, R8 Full Mode) — Google Play 2027 compliant
           files: |
             ${{ steps.apk.outputs.apk_name }}
             store_assets/play_store_icon_512.png

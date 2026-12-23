@@ -150,6 +150,7 @@ fun AnimatedEffectThumb(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
+            if (w < 2f || h < 2f) return@Canvas
             val pulse = 0.78f + 0.22f * sin(phase * 2f * PI.toFloat())
 
             // Soft corner optical bloom pulsing gently in effect's signature accent

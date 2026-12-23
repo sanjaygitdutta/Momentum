@@ -137,12 +137,19 @@ fun QuickMagicScreen(
     var recordSeconds by remember { mutableIntStateOf(0) }
     var countdownNumber by remember { mutableIntStateOf(0) }
     var cameraMessage by remember { mutableStateOf<String?>(null) }
+    var cameraRetryToken by remember { mutableIntStateOf(0) }
 
+    // Automatically bump retry token when camera permission flips false -> true so CameraX binds freshly after dialog dismissal
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        hasCameraPerm = grants[Manifest.permission.CAMERA] == true || hasCameraPerm
+        val camGranted = grants[Manifest.permission.CAMERA] == true || hasCameraPerm
+        hasCameraPerm = camGranted
         hasAudioPerm = grants[Manifest.permission.RECORD_AUDIO] == true || hasAudioPerm
+        if (camGranted) {
+            cameraMessage = null
+            cameraRetryToken += 1
+        }
     }
 
     // Automatically request camera permission once on entering Magic Cam if not granted yet
@@ -152,10 +159,10 @@ fun QuickMagicScreen(
         }
     }
 
-    // Auto-dismiss transient camera notice cleanly
+    // Auto-dismiss transient camera notice after enough time to read or tap Retry
     LaunchedEffect(cameraMessage) {
         if (cameraMessage != null) {
-            delay(3_200L)
+            delay(12_000L)
             cameraMessage = null
         }
     }
@@ -251,7 +258,9 @@ fun QuickMagicScreen(
             aiTrackingEnabled = uiState.aiTrackingEnabled,
             trackingMode = activeLayer?.trackingMode ?: TrackingMode.AI_HAND_PALM,
             needPersonMask = needPersonMask,
+            cameraRetryToken = cameraRetryToken,
             cameraCaptureHandle = captureHandle,
+            onCameraStatusMessage = { msg -> cameraMessage = msg },
             onVisionTracked = onVisionTracked,
             onDragAnchor = onDragAnchor,
             onScaleRotate = onScaleRotate
@@ -497,17 +506,39 @@ fun QuickMagicScreen(
             }
         }
 
-        // Transient error notice
+        // Diagnostic / error notice with 1-tap Camera Retry
         cameraMessage?.let { msg ->
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xDD2B1218),
-                border = BorderStroke(1.dp, Color(0x88FF5566)),
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xEE241019),
+                border = BorderStroke(1.dp, Color(0xAAFF5566)),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 24.dp)
             ) {
-                Text(msg, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(14.dp))
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(msg, color = Color.White, fontSize = 12.sp)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MomentumColors.NeonCyan,
+                        modifier = Modifier.clickable {
+                            cameraMessage = null
+                            cameraRetryToken += 1
+                        }
+                    ) {
+                        Text(
+                            text = "Retry Camera",
+                            color = Color.Black,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         }
 
