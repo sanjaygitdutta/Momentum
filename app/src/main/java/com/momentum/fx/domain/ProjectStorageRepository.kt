@@ -261,7 +261,7 @@ class ProjectStorageRepository(private val projectsDir: File) {
                 breakingNewsLocation = json.optString("breakingNewsLocation", "DOWNTOWN LIVE CAM"),
                 groundScorchEnabled = json.optBoolean("groundScorchEnabled", true),
                 cloneDuelMode = json.optBoolean("cloneDuelMode", false),
-                cameraBrightness = json.optDouble("cameraBrightness", 0.42).toFloat().coerceIn(0f, 1f),
+                cameraBrightness = json.optDouble("cameraBrightness", 0.50).toFloat().coerceIn(0f, 1f),
                 audioMix = audioMix,
                 exportConfig = exportConfig
             )

@@ -327,6 +327,8 @@ object VfxShaderSource {
     fun buildFragmentShader(useExternalOes: Boolean, activeEffectIds: Set<Int>?): String {
         val ids = activeEffectIds ?: ALL_EFFECT_IDS
         val includeFireball = 0 in ids
+        val includeLightning = 1 in ids
+        val includeLaserSword = 2 in ids
         val includeShockwave = 6 in ids
         val includeGlitch = 9 in ids
 
@@ -458,6 +460,22 @@ object VfxShaderSource {
             """.trimIndent()
         } else ""
 
+        val lightningWarpSnippet = if (includeLightning) {
+            """
+            if (uEffectType[i] == 1 && uPlacementScope[i] != 2) {
+                float sc = max(uTransform[i].x, 0.25);
+                vec2 dp = (screenUv - uAnchor[i]);
+                dp.x *= aspect;
+                dp /= sc;
+                float ld = length(dp);
+                if (ld < 0.32) {
+                    float shimmer = exp(-ld * 11.0) * (noise2D(dp * 34.0 + floor(lt * 16.0) * 5.3) - 0.5);
+                    warpOffset += vec2(shimmer * 0.0085 / max(aspect, 0.1), shimmer * 0.0085) * env;
+                }
+            }
+            """.trimIndent()
+        } else ""
+
         val shockwaveWarpSnippet = if (includeShockwave) {
             """
             if (uEffectType[i] == 6) {
@@ -535,10 +553,10 @@ object VfxShaderSource {
                         maskSample, mB1, mB2, mB3, mEdge, uHasMask
                     );
 
-                    // Warm flickering firelight on the person's clothes/skin + surrounding room!
-                    vec3 warmGlowCol = mix(vec3(1.0, 0.42, 0.06), col, 0.40);
-                    float bodyRelight = (mEdge * 1.25 + maskSample * 0.25 + 0.16) * glowSpill * weight * fb.flicker;
-                    composed += (composed * warmGlowCol * 1.45 + warmGlowCol * 0.14) * bodyRelight * 0.42;
+                    // Subtle physical inverse-square firelight matching the active flame color on body edges & face
+                    vec3 bodyLightCol = mix(blackbodyFire(0.54, col, col2), vec3(1.0), 0.14);
+                    float bodyRelight = (mEdge * 0.72 + maskSample * 0.14 + 0.06) * glowSpill * weight * fb.flicker;
+                    composed += (composed * bodyLightCol * 1.10 + bodyLightCol * 0.035) * bodyRelight * 0.24;
 
                     float finalSmokeA = clamp(fb.smokeAlpha * weight, 0.0, 0.16);
                     composed = mix(composed, fb.smokeRgb, finalSmokeA);
@@ -564,9 +582,10 @@ object VfxShaderSource {
                     composed = mix(composed, bgFb.smokeRgb, bgSmokeA);
                     vec3 bgFire = bgFb.fireRgb * weight * bgVisibility;
                     composed = composed + bgFire * (1.0 - composed * 0.18);
-                    // Wrap cinema orange backlight onto foreground silhouette edges & warm bounce onto subject so user stands out brightly!
-                    composed += rimCol * personRim * (0.65 + 0.65 * glowSpill) * weight * bgFb.flicker * 1.15;
-                    composed += (composed * rimCol * 0.34 + vec3(0.05, 0.04, 0.03)) * personFg * weight;
+                    // Subtle physical backlight rim on silhouette edges & gentle natural color bounce onto subject
+                    vec3 naturalRim = mix(rimCol, vec3(1.0), 0.12);
+                    composed += naturalRim * personRim * (0.42 + 0.42 * glowSpill) * weight * bgFb.flicker * 0.85;
+                    composed += (composed * naturalRim * 0.18 + naturalRim * 0.02) * personFg * glowSpill * weight * bgFb.flicker;
                     vfxBloomMask = max(vfxBloomMask, bgFb.bloomMask * weight * max(bgVisibility, personRim * 0.8));
 
                     if (scope == 3) {
@@ -594,36 +613,20 @@ object VfxShaderSource {
                 float palmShadow = exp(-contactDist * 7.5) * shadowAmt * weight;
                 composed *= (1.0 - palmShadow);
 
-                // === HOLLYWOOD SHADOW-AWARE FINGER RIM & WIDE ROOM/SHIRT RELIGHTING ===
+                // === REAL OPTICAL PHYSICS: SUBTLE COLOR-ACCURATE INVERSE-SQUARE BOUNCE ON FACE, SKIN & ROOM ===
                 float spillDist = length(localP);
-                if (glowSpill > 0.01 && spillDist < 1.25) {
-                    vec3 warmRoomLight = mix(vec3(1.0, 0.48, 0.12), col, 0.40);
-                    // 1) Wide ambient flickering light pool lighting up user's face, shirt & background brightly!
-                    float wideFalloff = exp(-spillDist * 1.75) * glowSpill * weight * fb.flicker * clamp(uIgnition, 0.5, 1.3);
-                    vec3 roomBounce = composed * (warmRoomLight * 1.65) + warmRoomLight * 0.20;
-                    composed += roomBounce * wideFalloff * 0.36;
-
-                    // 2) Tight dramatic finger silhouette rim & warm subsurface palm lighting!
-                    if (spillDist < 0.76) {
-                        vec2 stepPx = vec2(2.4) / max(uResolution, vec2(1.0));
-                        vec2 dTexX = screenDeltaToTexDelta(vec2(stepPx.x, 0.0));
-                        vec2 dTexY = screenDeltaToTexDelta(vec2(0.0, stepPx.y));
-                        float lumR = dot(sampleSource(finalScreenUv + vec2(stepPx.x, 0.0), finalTexUv + dTexX), vec3(0.299, 0.587, 0.114));
-                        float lumL = dot(sampleSource(finalScreenUv - vec2(stepPx.x, 0.0), finalTexUv - dTexX), vec3(0.299, 0.587, 0.114));
-                        float lumD = dot(sampleSource(finalScreenUv + vec2(0.0, stepPx.y), finalTexUv + dTexY), vec3(0.299, 0.587, 0.114));
-                        float lumU = dot(sampleSource(finalScreenUv - vec2(0.0, stepPx.y), finalTexUv - dTexY), vec3(0.299, 0.587, 0.114));
-
-                        vec2 surfGrad = vec2(lumR - lumL, lumD - lumU);
-                        float edgeStrength = clamp(length(surfGrad) * 14.0, 0.0, 1.0);
-                        vec2 dirToFire = (spillDist > 0.002) ? normalize(-localP) : vec2(0.0, -1.0);
-                        vec2 gradDir = (length(surfGrad) > 0.0005) ? normalize(surfGrad) : dirToFire;
-                        float facing = clamp(dot(gradDir, dirToFire) * 0.5 + 0.5, 0.0, 1.0);
-
-                        float nearFalloff = exp(-spillDist * 4.0) * glowSpill * weight * fb.flicker * clamp(uIgnition, 0.5, 1.3);
-                        vec3 skinFireLight = mix(vec3(1.0, 0.42, 0.08), col, 0.35);
-                        float shadowSafeLift = 0.38 + 0.62 * sqrt(max(baseLuma, 0.05));
-                        composed += skinFireLight * nearFalloff * (0.30 + 0.98 * edgeStrength * facing) * shadowSafeLift * 0.56;
-                    }
+                if (glowSpill > 0.01 && spillDist < 1.35) {
+                    // Derive true light hue from the active flame color (warm amber for Fire, ice-blue for Blue Flame, violet for Arcane, etc.)
+                    vec3 fireLightHue = blackbodyFire(0.54, col, col2);
+                    composed = applyPhysicalColorBounce(
+                        composed,
+                        finalScreenUv,
+                        finalTexUv,
+                        localP,
+                        spillDist,
+                        fireLightHue,
+                        glowSpill * weight * fb.flicker * clamp(uIgnition, 0.5, 1.25)
+                    );
                 }
 
                 float depthWeight = (depthMode < 0.5 && uHasVideo == 1)
@@ -642,9 +645,198 @@ object VfxShaderSource {
             """.trimIndent()
         } else ""
 
+        val lightningDispatchSnippet = if (includeLightning) {
+            """
+            if (fxId == 1) {
+                int scope = uPlacementScope[i];
+                vec3 electricLightHue = mix(col, col2, 0.24);
+                if (scope == 1) {
+                    // === FULL BODY ELECTRIC SURGE (Thor / Super Saiyan Aura along AI Person Silhouette!) ===
+                    float mL = (uHasMask == 1) ? texture(uPersonMask, clamp(finalScreenUv - vec2(0.016, 0.0), 0.0, 1.0)).r : 0.0;
+                    float mR = (uHasMask == 1) ? texture(uPersonMask, clamp(finalScreenUv + vec2(0.016, 0.0), 0.0, 1.0)).r : 0.0;
+                    float mU = (uHasMask == 1) ? texture(uPersonMask, clamp(finalScreenUv - vec2(0.0, 0.020), 0.0, 1.0)).r : 0.0;
+                    float mD = (uHasMask == 1) ? texture(uPersonMask, clamp(finalScreenUv + vec2(0.0, 0.020), 0.0, 1.0)).r : 0.0;
+                    float mEdge = clamp(abs(mR - mL) + abs(mD - mU), 0.0, 1.0);
+
+                    LightningSample ln = fxFullBodyLightning(
+                        finalScreenUv, aspect, effectiveAnchor, scale, lt, col, col2, maskSample, mEdge, uHasMask
+                    );
+                    // Subtle synchronized electric bounce along body edges & face
+                    vec3 softElec = mix(electricLightHue, vec3(1.0), 0.18);
+                    float eRelight = (mEdge * 0.65 + maskSample * 0.12 + 0.05) * glowSpill * weight * ln.strobe;
+                    composed += (composed * softElec * 1.05 + softElec * 0.03) * eRelight * 0.22;
+                    vec3 emissive = ln.rgb * weight;
+                    composed = composed + emissive * (1.0 - composed * 0.22);
+                    vfxBloomMask = max(vfxBloomMask, ln.bloomMask * weight);
+                    continue;
+                } else if (scope == 2 || scope == 3) {
+                    // === BACKGROUND SKY THUNDERBOLTS (scope 2) OR WRAP AROUND STORM (scope 3) ===
+                    LightningSample bgLn = fxBackgroundStormLightning(finalScreenUv, aspect, scale, lt, col, col2);
+                    float personFg = (uHasMask == 1)
+                        ? smoothstep(0.28, 0.74, maskSample)
+                        : ((uHasVideo == 1) ? smoothstep(0.32, 0.76, baseLuma) * 0.72 : 0.0);
+                    float bgVis = 1.0 - personFg;
+                    float personRim = (uHasMask == 1)
+                        ? smoothstep(0.14, 0.56, maskSample) * (1.0 - smoothstep(0.58, 0.94, maskSample))
+                        : 0.0;
+
+                    vec3 bgEmissive = bgLn.rgb * weight * bgVis;
+                    composed = composed + bgEmissive * (1.0 - composed * 0.20);
+                    // Synchronized subtle electric rim backlight on hair & shoulders when thunderbolts flash!
+                    vec3 rimElec = mix(electricLightHue, vec3(1.0), 0.18);
+                    composed += rimElec * personRim * (0.40 + 0.45 * glowSpill) * weight * bgLn.strobe * 0.82;
+                    composed += (composed * rimElec * 0.16 + rimElec * 0.018) * personFg * glowSpill * weight * bgLn.strobe;
+                    vfxBloomMask = max(vfxBloomMask, bgLn.bloomMask * weight * max(bgVis, personRim * 0.8));
+
+                    if (scope == 3) {
+                        LightningSample frontLn = fxLightningOrbPhysical(localP * 0.9, lt * 1.08, col, col2, uHandVel, uIgnition, 0);
+                        vec3 fEmit = frontLn.rgb * weight * 0.78;
+                        composed = composed + fEmit * (1.0 - composed * 0.24);
+                        vfxBloomMask = max(vfxBloomMask, frontLn.bloomMask * weight * 0.78);
+                    }
+                    continue;
+                }
+
+                // === HAND / PALM (scope 0: 1-Hand Plasma Orb OR Real 2-Hand Tesla Bridge!) OR FREE OBJECT (scope 4) ===
+                LightningSample ln;
+                vec2 lightOriginLocal = localP;
+                if (scope == 0 && uHasTwoHands == 1) {
+                    ln = fxTwoHandLightningBridge(finalScreenUv, aspect, uHandA, uHandB, scale, lt, col, col2, uIgnition);
+                    vec2 midHands = (uHandA + uHandB) * 0.5;
+                    lightOriginLocal = (finalScreenUv - midHands);
+                    lightOriginLocal.x *= aspect;
+                } else {
+                    ln = fxLightningOrbPhysical(localP, lt, col, col2, uHandVel, uIgnition, (scope == 4) ? 1 : 0);
+                }
+
+                // Synchronized subtle color-accurate electric bounce on fingers, face & room!
+                float spillDist = length(lightOriginLocal);
+                if (glowSpill > 0.01 && spillDist < 1.35) {
+                    composed = applyPhysicalColorBounce(
+                        composed,
+                        finalScreenUv,
+                        finalTexUv,
+                        lightOriginLocal,
+                        spillDist,
+                        electricLightHue,
+                        glowSpill * weight * ln.strobe
+                    );
+                }
+
+                float depthWeight = (depthMode < 0.5 && uHasVideo == 1)
+                    ? mix(1.0, 0.12, smoothstep(0.26, 0.74, maskSample))
+                    : 1.0;
+                vec3 emissive = ln.rgb * weight * depthWeight;
+                composed = composed + emissive * (1.0 - composed * 0.20);
+                vfxBloomMask = max(vfxBloomMask, ln.bloomMask * weight * depthWeight);
+                continue;
+            }
+            """.trimIndent()
+        } else ""
+
+        val laserSwordDispatchSnippet = if (includeLaserSword) {
+            """
+            if (fxId == 2) {
+                int scope = uPlacementScope[i];
+                vec3 saberLightHue = mix(col, col2, 0.16);
+                float swingRad = clamp(uHandAngVel * 0.055 + uHandVel.x * 0.18, -0.58, 0.58);
+                float extendFrac = smoothstep(0.0, 0.42, lt);
+
+                if (scope == 1) {
+                    // === FULL BODY BATTLE AURA (Twin Sentinel Sabers framing body + plasma silhouette edge glow!) ===
+                    float mL = (uHasMask == 1) ? texture(uPersonMask, clamp(finalScreenUv - vec2(0.016, 0.0), 0.0, 1.0)).r : 0.0;
+                    float mR = (uHasMask == 1) ? texture(uPersonMask, clamp(finalScreenUv + vec2(0.016, 0.0), 0.0, 1.0)).r : 0.0;
+                    float mU = (uHasMask == 1) ? texture(uPersonMask, clamp(finalScreenUv - vec2(0.0, 0.020), 0.0, 1.0)).r : 0.0;
+                    float mD = (uHasMask == 1) ? texture(uPersonMask, clamp(finalScreenUv + vec2(0.0, 0.020), 0.0, 1.0)).r : 0.0;
+                    float mEdge = clamp(abs(mR - mL) + abs(mD - mU), 0.0, 1.0);
+
+                    SaberSample sb = fxCrossedDuelSabers(finalScreenUv, aspect, effectiveAnchor, scale, lt, col, col2);
+                    // Subtle plasma rim hugging shoulders & arms while keeping face 100% sharp!
+                    vec3 softSaber = mix(saberLightHue, vec3(1.0), 0.18);
+                    composed += (composed * softSaber * 1.05 + softSaber * 0.03) * (mEdge * 0.72 + maskSample * 0.10) * glowSpill * weight * 0.25;
+                    composed = mix(composed, sb.hiltRgb, clamp(sb.hiltAlpha * weight, 0.0, 1.0));
+                    composed *= (1.0 - clamp(sb.darkCoreAlpha * weight, 0.0, 0.94));
+                    composed = composed + sb.bladeRgb * weight * (1.0 - composed * 0.18);
+                    vfxBloomMask = max(vfxBloomMask, sb.bloomMask * weight);
+                    continue;
+                } else if (scope == 2 || scope == 3) {
+                    // === BACKGROUND CROSSED DUEL SABERS (scope 2) OR WRAP AROUND SWEEP (scope 3) ===
+                    SaberSample bgSb = fxCrossedDuelSabers(finalScreenUv, aspect, effectiveAnchor, scale, lt, col, col2);
+                    float personFg = (uHasMask == 1)
+                        ? smoothstep(0.28, 0.74, maskSample)
+                        : ((uHasVideo == 1) ? smoothstep(0.32, 0.76, baseLuma) * 0.72 : 0.0);
+                    float bgVis = 1.0 - personFg;
+                    float personRim = (uHasMask == 1)
+                        ? smoothstep(0.14, 0.56, maskSample) * (1.0 - smoothstep(0.58, 0.94, maskSample))
+                        : 0.0;
+
+                    composed = mix(composed, bgSb.hiltRgb, clamp(bgSb.hiltAlpha * weight * bgVis, 0.0, 1.0));
+                    composed *= (1.0 - clamp(bgSb.darkCoreAlpha * weight * bgVis, 0.0, 0.94));
+                    composed = composed + bgSb.bladeRgb * weight * bgVis * (1.0 - composed * 0.18);
+                    // Crisp colored saber backlight rim on hair & shoulders!
+                    vec3 rimSaber = mix(saberLightHue, vec3(1.0), 0.16);
+                    composed += rimSaber * personRim * (0.40 + 0.45 * glowSpill) * weight * bgSb.humPulse * 0.78;
+                    composed += (composed * rimSaber * 0.16 + rimSaber * 0.015) * personFg * glowSpill * weight;
+                    vfxBloomMask = max(vfxBloomMask, bgSb.bloomMask * weight * max(bgVis, personRim * 0.8));
+
+                    if (scope == 3) {
+                        // Wrap Around: front sweeping saber cutting across in front of your chest!
+                        vec2 frontP = rotate2D(localP, sin(lt * 2.4) * 0.65);
+                        SaberSample fSb = evalHollywoodSaber(frontP, lt, col, col2, cos(lt * 2.4) * 0.35, extendFrac, 0);
+                        composed = mix(composed, fSb.hiltRgb, clamp(fSb.hiltAlpha * weight, 0.0, 1.0));
+                        composed *= (1.0 - clamp(fSb.darkCoreAlpha * weight, 0.0, 0.94));
+                        composed = composed + fSb.bladeRgb * weight * (1.0 - composed * 0.20);
+                        vfxBloomMask = max(vfxBloomMask, fSb.bloomMask * weight);
+                    }
+                    continue;
+                }
+
+                // === HAND / PALM (scope 0: Wrist-Tracked Single Saber OR 2-Hand Dual-Wield Twin Sabers!) OR OBJECT (scope 4) ===
+                SaberSample sb;
+                if (scope == 0 && uHasTwoHands == 1) {
+                    sb = fxDualWieldSabers(finalScreenUv, aspect, uHandA, uHandB, scale, lt, col, col2, swingRad);
+                } else {
+                    // Use live 21-keypoint wrist orientation angle when holding saber in Hand mode!
+                    vec2 saberP = localP;
+                    if (scope == 0 && uHasHandLock == 1) {
+                        vec2 rawP = finalScreenUv - effectiveAnchor;
+                        rawP.x *= aspect;
+                        saberP = rotate2D(rawP, -(uHandAngle + rotRad * 0.25)) / scale;
+                    }
+                    sb = evalHollywoodSaber(saberP, lt, col, col2, swingRad, extendFrac, (scope == 4) ? 1 : 0);
+                }
+
+                // TRUE 3-FOOT LINE-LIGHT FACE, CHEEK & HAND BOUNCE REFLECTION!
+                float spillDist = length(sb.lightDeltaP);
+                if (glowSpill > 0.01 && spillDist < 1.35) {
+                    composed = applyPhysicalColorBounce(
+                        composed,
+                        finalScreenUv,
+                        finalTexUv,
+                        sb.lightDeltaP,
+                        spillDist,
+                        saberLightHue,
+                        glowSpill * weight * sb.humPulse
+                    );
+                }
+
+                float depthWeight = (depthMode < 0.5 && uHasVideo == 1)
+                    ? mix(1.0, 0.12, smoothstep(0.26, 0.74, maskSample))
+                    : 1.0;
+
+                // Composite solid 3D metallic hilt + obsidian dark core (if Darksaber) + optical plasma blade!
+                composed = mix(composed, sb.hiltRgb, clamp(sb.hiltAlpha * weight * depthWeight, 0.0, 1.0));
+                composed *= (1.0 - clamp(sb.darkCoreAlpha * weight * depthWeight, 0.0, 0.94));
+                composed = composed + sb.bladeRgb * weight * depthWeight * (1.0 - composed * 0.18);
+                vfxBloomMask = max(vfxBloomMask, sb.bloomMask * weight * depthWeight);
+                continue;
+            }
+            """.trimIndent()
+        } else ""
+
         val standardDispatchLines = buildList {
             for (id in ids.sorted()) {
-                if (id == 0 || id == 9) continue
+                if (id == 0 || id == 1 || id == 2 || id == 9) continue
                 val expr = standardEffectDispatchBody(id) ?: continue
                 add(id to expr)
             }
@@ -664,8 +856,19 @@ object VfxShaderSource {
 
             if (glowSpill > 0.01 && fxId != 9 && fxId != 10 && fxId != 11 && fxId != 19 && fxId != 23 && fxId != 26 && fxId != 31 && fxId != 33) {
                 float spillDist = length(localP);
-                float spillFactor = exp(-spillDist * 3.1) * glowSpill * weight * 0.42;
-                composed += col * spillFactor * (0.45 + 0.55 * baseLuma);
+                if (spillDist < 1.35) {
+                    // Natural color-matched inverse-square reflection on user's face & surroundings for EVERY VFX!
+                    vec3 vfxLightHue = mix(col, col2, 0.25);
+                    composed = applyPhysicalColorBounce(
+                        composed,
+                        finalScreenUv,
+                        finalTexUv,
+                        localP,
+                        spillDist,
+                        vfxLightHue,
+                        glowSpill * weight
+                    );
+                }
             }
 
             if ((depthMode < 0.5 || uPlacementScope[i] == 2) && uHasVideo == 1) {
@@ -726,6 +929,12 @@ uniform vec2 uGravity;
 uniform vec2 uWorldShift;
 uniform vec2 uHandVel;
 uniform float uIgnition;
+uniform vec2 uHandA;
+uniform vec2 uHandB;
+uniform int uHasTwoHands;
+uniform float uHandAngle;
+uniform float uHandAngVel;
+uniform int uHasHandLock;
 
 uniform int uEffectType[$MAX_LAYERS];
 uniform int uPlacementScope[$MAX_LAYERS];
@@ -804,18 +1013,79 @@ $screenDeltaHelper
 
 $fireballPhysicsHelpers
 
-vec3 liftCameraClarity(vec3 c, float boost) {
-    float b = clamp(boost, 0.0, 1.0);
-    if (b <= 0.005 || uHasVideo == 0) return c;
-    // Photographic shadow & indoor-face recovery: brightens dark skin & room cleanly without washing out blacks or highlights!
-    float gamma = mix(1.0, 0.58, b);
-    vec3 lifted = pow(max(c, vec3(0.0001)), vec3(gamma));
+vec3 liftCameraClarity(vec3 c, float level) {
+    if (uHasVideo == 0) return c;
+    // Bidirectional studio exposure/clarity: 0.35 = natural neutral, <0.35 lowers smoothly, >0.35 lifts indoor faces & rooms cleanly!
+    float v = clamp(level, 0.0, 1.0);
+    if (abs(v - 0.35) < 0.01) return c;
+    if (v < 0.35) {
+        float dim = (0.35 - v) / 0.35; // 0..1 darkening control for bright outdoor/lamp scenes
+        float gammaDown = mix(1.0, 1.38, dim);
+        return clamp(pow(max(c, vec3(0.0001)), vec3(gammaDown)) * mix(1.0, 0.78, dim), 0.0, 1.0);
+    }
+    float b = (v - 0.35) / 0.65; // 0..1 photographic indoor shadow recovery
+    float gammaUp = mix(1.0, 0.58, b);
+    vec3 lifted = pow(max(c, vec3(0.0001)), vec3(gammaUp));
     float lum = dot(lifted, vec3(0.299, 0.587, 0.114));
-    // Protect bright highlights (>0.65) while lifting dark/midtone faces & rooms cleanly
-    float midGain = mix(1.0 + b * 0.26, 1.0 + b * 0.04, smoothstep(0.55, 0.95, lum));
+    float midGain = mix(1.0 + b * 0.24, 1.0 + b * 0.04, smoothstep(0.55, 0.95, lum));
     vec3 bright = clamp(lifted * midGain, 0.0, 1.0);
     float bLum = dot(bright, vec3(0.299, 0.587, 0.114));
-    return clamp(mix(vec3(bLum), bright, 1.0 + b * 0.14), 0.0, 1.0);
+    return clamp(mix(vec3(bLum), bright, 1.0 + b * 0.12), 0.0, 1.0);
+}
+
+/**
+ * Real Optical Physics — Subtle Natural Inverse-Square Light Bounce on Face, Fingers & Room:
+ *  - Matches the EXACT color of the active VFX (blue lightning -> subtle cool-blue cheek light;
+ *    orange fire -> soft amber-gold skin warmth; purple magic -> faint violet rim; green saber -> soft emerald glow)
+ *  - Uses physical surface-albedo multiplication (composed * softHue) + directional Sobel rim catchlight
+ *    so skin tones & face details stay 100% natural — never over-painted or neon!
+ */
+vec3 applyPhysicalColorBounce(
+    vec3 surfRgb,
+    vec2 screenUv,
+    vec2 texUv,
+    vec2 localP,
+    float dist,
+    vec3 rawLightHue,
+    float strength
+) {
+    // Softly naturalize light hue (real diffuse skin reflection is slightly less saturated than raw neon!)
+    vec3 lightHue = mix(clamp(rawLightHue, 0.0, 1.0), vec3(1.0), 0.18);
+
+    // 1) Physical Inverse-Square Wide Bounce (reaches face, shirt & room gently: ~8%–16% natural color impact!)
+    float invSqWide = 1.0 / (1.0 + dist * dist * 6.8);
+    float radialCut = smoothstep(1.35, 0.15, dist);
+    float surfLuma = dot(surfRgb, vec3(0.299, 0.587, 0.114));
+    // Albedo-preserving reflection: multiplies real skin/shirt color by light color + tiny shadow lift
+    vec3 diffuseBounce = (surfRgb * lightHue * 1.12 + lightHue * (0.028 + 0.022 * sqrt(max(surfLuma, 0.02))))
+        * invSqWide * radialCut * strength * 0.22;
+
+    // 2) Directional Facing Edge Rim Catchlight on fingers, nose bridge & cheeks facing the light source!
+    vec3 rimCatch = vec3(0.0);
+    if (dist < 0.85) {
+        vec2 stepPx = vec2(2.4) / max(uResolution, vec2(1.0));
+        vec2 dTexX = screenDeltaToTexDelta(vec2(stepPx.x, 0.0));
+        vec2 dTexY = screenDeltaToTexDelta(vec2(0.0, stepPx.y));
+        float lumR = dot(sampleSource(screenUv + vec2(stepPx.x, 0.0), texUv + dTexX), vec3(0.299, 0.587, 0.114));
+        float lumL = dot(sampleSource(screenUv - vec2(stepPx.x, 0.0), texUv - dTexX), vec3(0.299, 0.587, 0.114));
+        float lumD = dot(sampleSource(screenUv + vec2(0.0, stepPx.y), texUv + dTexY), vec3(0.299, 0.587, 0.114));
+        float lumU = dot(sampleSource(screenUv - vec2(0.0, stepPx.y), texUv - dTexY), vec3(0.299, 0.587, 0.114));
+
+        vec2 surfGrad = vec2(lumR - lumL, lumD - lumU);
+        float edgeStrength = clamp(length(surfGrad) * 11.0, 0.0, 1.0);
+        vec2 dirToLight = (dist > 0.002) ? normalize(-localP) : vec2(0.0, -1.0);
+        vec2 gradDir = (length(surfGrad) > 0.0005) ? normalize(surfGrad) : dirToLight;
+        float facing = clamp(dot(gradDir, dirToLight) * 0.5 + 0.5, 0.0, 1.0);
+
+        float invSqNear = 1.0 / (1.0 + dist * dist * 16.0);
+        float shadowSafe = 0.28 + 0.72 * sqrt(max(surfLuma, 0.04));
+        rimCatch = lightHue * invSqNear * (0.14 + 0.75 * edgeStrength * facing) * shadowSafe * strength * 0.24;
+    }
+
+    // Soft-cap bounce contribution so face NEVER turns harshly neon even at high glowSpill
+    vec3 totalBounce = diffuseBounce + rimCatch;
+    totalBounce = totalBounce / (1.0 + totalBounce * 1.45);
+    return surfRgb + totalBounce;
 }
 
 vec3 applyColorLut(vec3 c, int lutId) {
@@ -870,6 +1140,7 @@ void main() {
             ) * shake * 0.011;
         }
         $heatWarpSnippet
+        $lightningWarpSnippet
         $shockwaveWarpSnippet
         $glitchDetectSnippet
     }
@@ -921,6 +1192,8 @@ void main() {
         float weight = intensity * env;
 
         $fireballDispatchSnippet
+        $lightningDispatchSnippet
+        $laserSwordDispatchSnippet
         $standardDispatchBlock
     }
 

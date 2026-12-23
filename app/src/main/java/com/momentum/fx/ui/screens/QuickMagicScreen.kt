@@ -106,7 +106,7 @@ fun QuickMagicScreen(
     onScaleRotate: (Float, Float) -> Unit,
     onUpdateLayer: ((VfxLayer) -> VfxLayer) -> Unit,
     onSetPlacementScope: (VfxPlacementScope) -> Unit = {},
-    onCycleBrightness: () -> Unit = {},
+    onUpdateCameraBrightness: (Float) -> Unit = {},
     onUpdateLut: (ColorLutPreset) -> Unit,
     onUpdateHudMode: (CameraHudMode) -> Unit = {},
     onToggleAiTracking: () -> Unit = {},
@@ -137,6 +137,7 @@ fun QuickMagicScreen(
     }
     var useFrontCamera by remember { mutableStateOf(true) }
     var showTunePanel by remember { mutableStateOf(false) }
+    var showBrightnessPanel by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
     var recordSeconds by remember { mutableIntStateOf(0) }
     var countdownNumber by remember { mutableIntStateOf(0) }
@@ -434,16 +435,20 @@ fun QuickMagicScreen(
                     onClick = { useFrontCamera = !useFrontCamera }
                 )
                 val camBright = uiState.activeProject.cameraBrightness
+                val brightDeltaPct = kotlin.math.round((camBright - 0.35f) * 100f).toInt()
                 CameraSideTool(
                     icon = Icons.Rounded.WbSunny,
                     label = when {
-                        camBright >= 0.65f -> "Bright+"
-                        camBright >= 0.20f -> "Clear"
-                        else -> "Raw"
+                        brightDeltaPct > 0 -> "+${brightDeltaPct}%"
+                        brightDeltaPct < 0 -> "${brightDeltaPct}%"
+                        else -> "Light"
                     },
-                    active = camBright >= 0.20f,
+                    active = showBrightnessPanel || brightDeltaPct != 0,
                     accent = Color(0xFFFFD54F),
-                    onClick = onCycleBrightness
+                    onClick = {
+                        showBrightnessPanel = !showBrightnessPanel
+                        if (showBrightnessPanel) showTunePanel = false
+                    }
                 )
                 CameraSideTool(
                     icon = Icons.Rounded.AutoFixHigh,
@@ -464,7 +469,10 @@ fun QuickMagicScreen(
                     label = "FX",
                     active = showTunePanel,
                     accent = accent,
-                    onClick = { showTunePanel = !showTunePanel }
+                    onClick = {
+                        showTunePanel = !showTunePanel
+                        if (showTunePanel) showBrightnessPanel = false
+                    }
                 )
             }
         }
@@ -576,6 +584,102 @@ fun QuickMagicScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Smooth Interactive Camera Brightness / Exposure Control (- / Slider / + / Reset)
+            AnimatedVisibility(
+                visible = showBrightnessPanel && !isRecording,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 }
+            ) {
+                val camBright = uiState.activeProject.cameraBrightness
+                val deltaPct = kotlin.math.round((camBright - 0.35f) * 100f).toInt()
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 520.dp)
+                        .padding(horizontal = 14.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xE60D1220),
+                    border = BorderStroke(1.dp, Color(0xFFFFD54F).copy(alpha = 0.50f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "☀️ Camera Brightness (${if (deltaPct > 0) "+$deltaPct%" else "$deltaPct%"})",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    text = "Reset",
+                                    color = MomentumColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable { onUpdateCameraBrightness(0.50f) }
+                                )
+                                Text(
+                                    text = "Done",
+                                    color = Color(0xFFFFD54F),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.clickable { showBrightnessPanel = false }
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Lower Brightness (-) button
+                            Surface(
+                                shape = CircleShape,
+                                color = MomentumColors.SurfaceElevated,
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clickable { onUpdateCameraBrightness((camBright - 0.08f).coerceIn(0f, 1f)) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("−", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Slider(
+                                value = camBright,
+                                onValueChange = { onUpdateCameraBrightness(it) },
+                                valueRange = 0f..1f,
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color(0xFFFFD54F),
+                                    activeTrackColor = Color(0xFFFFD54F),
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                                )
+                            )
+                            // Increase Brightness (+) button
+                            Surface(
+                                shape = CircleShape,
+                                color = MomentumColors.SurfaceElevated,
+                                border = BorderStroke(1.dp, Color(0xFFFFD54F).copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clickable { onUpdateCameraBrightness((camBright + 0.08f).coerceIn(0f, 1f)) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("+", color = Color(0xFFFFD54F), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Collapsible Pro FX Customizer Sheet (Color, Behind-You Mask, Glow, Shake, Guide, Ghost, Clone, HUD, LUT)
             AnimatedVisibility(
                 visible = showTunePanel && activeLayer != null,

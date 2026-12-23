@@ -301,15 +301,17 @@ class VisionAndViralFeaturesTest {
         assertEquals(DetectedGesture.FIST_SMOLDER, fistRes.gesture)
         assertTrue("Closed fist ignition (${fistRes.ignitionLevel}) must drop below open palm (${openRes.ignitionLevel})", fistRes.ignitionLevel < openRes.ignitionLevel - 0.30f)
 
-        // 4) Two hands -> TWO_HAND_SURGE centered between both palms
+        // 4) Two hands -> TWO_HAND_SURGE with ordered left/right palm bridge endpoints!
         val twoRes = tracker.analyzeNeuralHandLandmarks(
             listOf(
-                makeHand(0.25f, 0.50f, span = 0.14f, fingersOpen = true),
-                makeHand(0.75f, 0.50f, span = 0.14f, fingersOpen = true)
+                makeHand(0.75f, 0.50f, span = 0.14f, fingersOpen = true),
+                makeHand(0.25f, 0.50f, span = 0.14f, fingersOpen = true)
             ),
             TrackingMode.AI_TWO_HANDS
         )
         assertEquals(DetectedGesture.TWO_HAND_SURGE, twoRes.gesture)
+        assertTrue("Expected real two-hand bridge flag active", twoRes.hasTwoHands)
+        assertTrue("Expected left palm X (${twoRes.handAX}) < right palm X (${twoRes.handBX})", twoRes.handAX < twoRes.handBX)
 
         // 5) Center-crop scale helper matches 3:4 camera inside tall 9:20 phone viewport
         val (cx, cy) = SmartVisionTracker.computeCenterCropScale(480, 640, 1080, 2400)
@@ -323,17 +325,27 @@ class VisionAndViralFeaturesTest {
         assertTrue(VfxShaderSource.FRAGMENT_SHADER_PASSTHROUGH_OES.contains("samplerExternalOES"))
         assertTrue(VfxShaderSource.FRAGMENT_SHADER_PASSTHROUGH_OES.contains("uniform int uHasVideo"))
 
-        // Single-effect Fireball (3 placement modes) & Lightning shaders should be drastically smaller than the full 37-effect shader
+        // Single-effect Fireball, Lightning & Saber multi-scope engines and standard modules stay compact vs full 37-effect shader
         val fullLive = VfxShaderSource.buildFragmentShader(useExternalOes = true)
         val fireballOnly = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = setOf(0))
         val lightningOnly = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = setOf(1))
+        val saberOnly = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = setOf(2))
+        val magicOnly = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = setOf(3))
         assertTrue(
             "Expected fireball modular shader (${fireballOnly.length}) < 45% of full shader (${fullLive.length})",
             fireballOnly.length < (fullLive.length * 0.45).toInt()
         )
         assertTrue(
-            "Expected lightning modular shader (${lightningOnly.length}) < 30% of full shader (${fullLive.length})",
-            lightningOnly.length < (fullLive.length * 0.30).toInt()
+            "Expected lightning modular shader (${lightningOnly.length}) < 45% of full shader (${fullLive.length})",
+            lightningOnly.length < (fullLive.length * 0.45).toInt()
+        )
+        assertTrue(
+            "Expected saber modular shader (${saberOnly.length}) < 45% of full shader (${fullLive.length})",
+            saberOnly.length < (fullLive.length * 0.45).toInt()
+        )
+        assertTrue(
+            "Expected magic circle modular shader (${magicOnly.length}) < 30% of full shader (${fullLive.length})",
+            magicOnly.length < (fullLive.length * 0.30).toInt()
         )
         assertTrue(fireballOnly.contains("FireballSample fxPalmFireballPhysical"))
         assertTrue(fireballOnly.contains("directAces"))
@@ -379,10 +391,10 @@ class VisionAndViralFeaturesTest {
             assertTrue(src.contains("uniform int uPlacementScope"))
             assertTrue(src.contains("uniform float uCameraBrightness"))
             assertTrue(src.contains("vec3 liftCameraClarity"))
+            assertTrue(src.contains("vec3 applyPhysicalColorBounce"))
             assertTrue(src.contains("fxFullBodyInferno"))
             assertTrue(src.contains("fxBackgroundInferno"))
-            assertTrue(src.contains("roomBounce"))
-            assertTrue(src.contains("skinFireLight"))
+            assertTrue(src.contains("fireLightHue"))
             assertTrue(src.contains("personRim"))
         }
 
@@ -431,5 +443,59 @@ class VisionAndViralFeaturesTest {
         assertEquals("file:///data/user/0/com.momentum.fx/files/voiceovers/vo_1.m4a", proj.audioMix.voiceoverUriString)
         assertEquals("Voiceover (8s)", proj.audioMix.voiceoverDisplayName)
         assertEquals(0.95f, proj.audioMix.voiceoverVolume, 0.001f)
+    }
+
+    @Test
+    fun `effect 2 hollywood lightning engine supports fractal forks, 2-hand bridge, full-body surge, and sky storm`() {
+        val lnLive = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = setOf(1))
+        val lnExport = VfxShaderSource.buildFragmentShader(useExternalOes = false, activeEffectIds = setOf(1))
+
+        listOf(lnLive, lnExport).forEach { src ->
+            assertTrue(src.contains("struct LightningSample"))
+            assertTrue(src.contains("vec3 evalForkedArc"))
+            assertTrue(src.contains("LightningSample fxLightningOrbPhysical"))
+            assertTrue(src.contains("LightningSample fxTwoHandLightningBridge"))
+            assertTrue(src.contains("LightningSample fxFullBodyLightning"))
+            assertTrue(src.contains("LightningSample fxBackgroundStormLightning"))
+            assertTrue(src.contains("uniform vec2 uHandA"))
+            assertTrue(src.contains("uniform vec2 uHandB"))
+            assertTrue(src.contains("uniform int uHasTwoHands"))
+            assertTrue(src.contains("applyPhysicalColorBounce"))
+            assertTrue(!src.contains("fxPalmFireballPhysical"))
+            assertEquals(src.count { it == '{' }, src.count { it == '}' })
+        }
+    }
+
+    @Test
+    fun `effect 3 hollywood laser sword supports 3d metallic hilt, swing fan-arc, darksaber, dual-wield, and wrist angle tracking`() {
+        val sbLive = VfxShaderSource.buildFragmentShader(useExternalOes = true, activeEffectIds = setOf(2))
+        val sbExport = VfxShaderSource.buildFragmentShader(useExternalOes = false, activeEffectIds = setOf(2))
+
+        listOf(sbLive, sbExport).forEach { src ->
+            assertTrue(src.contains("struct SaberSample"))
+            assertTrue(src.contains("SaberSample evalHollywoodSaber"))
+            assertTrue(src.contains("SaberSample fxDualWieldSabers"))
+            assertTrue(src.contains("SaberSample fxCrossedDuelSabers"))
+            assertTrue(src.contains("isDarksaber"))
+            assertTrue(src.contains("uniform float uHandAngle"))
+            assertTrue(src.contains("uniform float uHandAngVel"))
+            assertTrue(src.contains("uniform int uHasHandLock"))
+            assertTrue(src.contains("applyPhysicalColorBounce"))
+            assertTrue(!src.contains("fxPalmFireballPhysical"))
+            assertTrue(!src.contains("LightningSample"))
+            assertEquals(src.count { it == '{' }, src.count { it == '}' })
+        }
+
+        // Verify wrist-to-knuckle tilt angle tracks tilted hand grip cleanly (~45 deg right)
+        val tracker = SmartVisionTracker()
+        val tiltedHand = MutableList(21) { HandPoint2D(0.55f, 0.45f) }
+        tiltedHand[0] = HandPoint2D(0.45f, 0.60f) // Wrist
+        tiltedHand[9] = HandPoint2D(0.59f, 0.46f) // Middle MCP tilted 45 deg up-right
+        var res = tracker.analyzeNeuralHandLandmarks(listOf(tiltedHand), TrackingMode.AI_HAND_PALM)
+        repeat(4) {
+            res = tracker.analyzeNeuralHandLandmarks(listOf(tiltedHand), TrackingMode.AI_HAND_PALM)
+        }
+        assertTrue("Expected live hand lock flag", res.hasHandLock)
+        assertTrue("Expected positive rightward wrist angle (> 0.5 rad), got ${res.handAngleRad}", res.handAngleRad > 0.5f)
     }
 }

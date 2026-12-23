@@ -50,7 +50,15 @@ data class VisionTrackingResult(
     val velocityY: Float = 0f,
     val ignitionLevel: Float = 1f,
     val isNeuralMask: Boolean = false,
-    val isNeuralHandLock: Boolean = false
+    val isNeuralHandLock: Boolean = false,
+    val handAX: Float = 0.35f,
+    val handAY: Float = 0.50f,
+    val handBX: Float = 0.65f,
+    val handBY: Float = 0.50f,
+    val hasTwoHands: Boolean = false,
+    val handAngleRad: Float = 0f,
+    val handAngularVel: Float = 0f,
+    val hasHandLock: Boolean = false
 )
 
 /** Simple 2D normalized hand landmark coordinate (0..1 in screen space) for JVM-testable geometry math. */
@@ -139,6 +147,12 @@ class SmartVisionTracker(
     private var smoothVelX = 0f
     private var smoothVelY = 0f
     private var smoothIgnition = 0.85f
+    private var smoothHandAX = 0.35f
+    private var smoothHandAY = 0.50f
+    private var smoothHandBX = 0.65f
+    private var smoothHandBY = 0.50f
+    private var smoothHandAngleRad = 0f
+    private var smoothHandAngVel = 0f
     private var prevActiveWeight = 0f
     private var frameCounter = 0
     private var lastVideoTimestampMs = 0L
@@ -614,6 +628,7 @@ class SmartVisionTracker(
             // No real hand visible -> decay motion cleanly & rest softly until user raises hand
             smoothVelX *= 0.65f
             smoothVelY *= 0.65f
+            smoothHandAngVel *= 0.60f
             smoothIgnition += (0.72f - smoothIgnition) * 0.14f
             return VisionTrackingResult(
                 anchorX = smoothX,
@@ -629,7 +644,10 @@ class SmartVisionTracker(
                 velocityY = smoothVelY,
                 ignitionLevel = smoothIgnition,
                 isNeuralMask = isNeuralMask,
-                isNeuralHandLock = true
+                isNeuralHandLock = true,
+                handAngleRad = smoothHandAngleRad,
+                handAngularVel = smoothHandAngVel,
+                hasHandLock = false
             )
         }
 
@@ -658,23 +676,51 @@ class SmartVisionTracker(
             return tipSum / mcpSum.coerceAtLeast(0.01f)
         }
 
+        fun handOrientationRad(h: List<HandPoint2D>): Float {
+            // Vector from Wrist[0] -> Middle Knuckle[9] gives exact 2D grip/saber tilt angle (0 = straight UP)
+            val dx = (h[9].x - h[0].x).toDouble()
+            val dy = (h[9].y - h[0].y).toDouble()
+            if (dx * dx + dy * dy < 1e-6) return smoothHandAngleRad
+            return kotlin.math.atan2(dx, -dy).toFloat()
+        }
+
+        val primaryForAngle = validHands.maxByOrNull { palmSpan(it) }!!
+        val rawAngle = handOrientationRad(primaryForAngle)
+        var angleDelta = rawAngle - smoothHandAngleRad
+        while (angleDelta > kotlin.math.PI) angleDelta -= (2.0 * kotlin.math.PI).toFloat()
+        while (angleDelta < -kotlin.math.PI) angleDelta += (2.0 * kotlin.math.PI).toFloat()
+        val prevAngle = smoothHandAngleRad
+        smoothHandAngleRad += angleDelta * 0.58f
+        val instAngVel = ((smoothHandAngleRad - prevAngle) * 26f).coerceIn(-8f, 8f)
+        smoothHandAngVel = smoothHandAngVel * 0.55f + instAngVel * 0.45f
+
         val targetX: Float
         val targetY: Float
         val targetScale: Float
         val gesture: DetectedGesture
         val targetIgnition: Float
         val impulse: Float
+        var hasTwoHandsNow = false
 
-        if (mode == TrackingMode.AI_TWO_HANDS && validHands.size >= 2) {
-            val c1 = palmCenter(validHands[0])
-            val c2 = palmCenter(validHands[1])
-            val spread = hypot((c2.x - c1.x).toDouble(), (c2.y - c1.y).toDouble()).toFloat()
-            targetX = ((c1.x + c2.x) * 0.5f).coerceIn(0.08f, 0.92f)
-            targetY = ((c1.y + c2.y) * 0.5f).coerceIn(0.10f, 0.90f)
+        if (validHands.size >= 2 && (mode == TrackingMode.AI_TWO_HANDS || mode == TrackingMode.AI_HAND_PALM)) {
+            // Sort deterministically left-to-right so Hand A (left) and Hand B (right) never swap endpoints mid-arc!
+            val p0 = palmCenter(validHands[0])
+            val p1 = palmCenter(validHands[1])
+            val leftPalm = if (p0.x <= p1.x) p0 else p1
+            val rightPalm = if (p0.x <= p1.x) p1 else p0
+            smoothHandAX += (leftPalm.x.coerceIn(0.05f, 0.95f) - smoothHandAX) * 0.68f
+            smoothHandAY += (leftPalm.y.coerceIn(0.06f, 0.94f) - smoothHandAY) * 0.68f
+            smoothHandBX += (rightPalm.x.coerceIn(0.05f, 0.95f) - smoothHandBX) * 0.68f
+            smoothHandBY += (rightPalm.y.coerceIn(0.06f, 0.94f) - smoothHandBY) * 0.68f
+            hasTwoHandsNow = true
+
+            val spread = hypot((rightPalm.x - leftPalm.x).toDouble(), (rightPalm.y - leftPalm.y).toDouble()).toFloat()
+            targetX = ((leftPalm.x + rightPalm.x) * 0.5f).coerceIn(0.08f, 0.92f)
+            targetY = ((leftPalm.y + rightPalm.y) * 0.5f).coerceIn(0.10f, 0.90f)
             targetScale = (0.78f + spread * 1.45f).coerceIn(0.75f, 1.95f)
             gesture = DetectedGesture.TWO_HAND_SURGE
-            targetIgnition = (0.85f + spread * 0.65f).coerceIn(0.85f, 1.30f)
-            impulse = spread.coerceIn(0.3f, 1f)
+            targetIgnition = (0.88f + spread * 0.65f).coerceIn(0.88f, 1.32f)
+            impulse = spread.coerceIn(0.35f, 1f)
         } else {
             // Pick largest (closest to camera) hand as primary fire hand
             val primary = validHands.maxByOrNull { palmSpan(it) }!!
@@ -728,7 +774,15 @@ class SmartVisionTracker(
             velocityY = smoothVelY,
             ignitionLevel = smoothIgnition,
             isNeuralMask = isNeuralMask,
-            isNeuralHandLock = true
+            isNeuralHandLock = true,
+            handAX = smoothHandAX,
+            handAY = smoothHandAY,
+            handBX = smoothHandBX,
+            handBY = smoothHandBY,
+            hasTwoHands = hasTwoHandsNow,
+            handAngleRad = smoothHandAngleRad,
+            handAngularVel = smoothHandAngVel,
+            hasHandLock = true
         )
     }
 

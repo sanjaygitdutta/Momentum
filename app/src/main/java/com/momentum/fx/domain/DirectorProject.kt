@@ -205,10 +205,10 @@ data class DirectorProject(
     val groundScorchEnabled: Boolean = true,
     val cloneDuelMode: Boolean = false,
     /**
-     * Studio Camera Clarity & Shadow Lift (0.0 = raw camera, 0.42 = clear balanced default, 0.85 = extra bright low-light).
-     * Keeps user's face, hands & background clearly visible alongside bright VFX!
+     * Studio Camera Clarity & Exposure Control (0.0 = lower/moody, 0.35 = raw neutral, 0.50 = clear balanced default, 1.0 = max low-light boost).
+     * Lets users smoothly lower OR increase camera brightness while keeping VFX crisp!
      */
-    val cameraBrightness: Float = 0.42f,
+    val cameraBrightness: Float = 0.50f,
     val audioMix: AudioMixConfig = AudioMixConfig(),
     val exportConfig: ExportConfig = ExportConfig()
 ) {

@@ -102,6 +102,12 @@ private class MomentumGlShaderProgram(
     private var locWorldShift = -1
     private var locHandVel = -1
     private var locIgnition = -1
+    private var locHandA = -1
+    private var locHandB = -1
+    private var locHasTwoHands = -1
+    private var locHandAngle = -1
+    private var locHandAngVel = -1
+    private var locHasHandLock = -1
     private val locEffectType = IntArray(VfxShaderSource.MAX_LAYERS)
     private val locPlacementScope = IntArray(VfxShaderSource.MAX_LAYERS)
     private val locAnchor = IntArray(VfxShaderSource.MAX_LAYERS)
@@ -145,6 +151,12 @@ private class MomentumGlShaderProgram(
         locWorldShift = GLES30.glGetUniformLocation(programId, "uWorldShift")
         locHandVel = GLES30.glGetUniformLocation(programId, "uHandVel")
         locIgnition = GLES30.glGetUniformLocation(programId, "uIgnition")
+        locHandA = GLES30.glGetUniformLocation(programId, "uHandA")
+        locHandB = GLES30.glGetUniformLocation(programId, "uHandB")
+        locHasTwoHands = GLES30.glGetUniformLocation(programId, "uHasTwoHands")
+        locHandAngle = GLES30.glGetUniformLocation(programId, "uHandAngle")
+        locHandAngVel = GLES30.glGetUniformLocation(programId, "uHandAngVel")
+        locHasHandLock = GLES30.glGetUniformLocation(programId, "uHasHandLock")
 
         for (i in 0 until VfxShaderSource.MAX_LAYERS) {
             locEffectType[i] = GLES30.glGetUniformLocation(programId, "uEffectType[$i]")
@@ -275,6 +287,7 @@ private class MomentumGlShaderProgram(
 
         var exportVelX = 0f
         var exportVelY = 0f
+        var exportAngVel = 0f
         val primary = activeLayers.firstOrNull()
         if (primary != null) {
             val prevLayer = project.activeLayersAt((timeMs - 40L).coerceAtLeast(0L))
@@ -282,6 +295,10 @@ private class MomentumGlShaderProgram(
             if (prevLayer != null) {
                 exportVelX = ((primary.anchorX - prevLayer.anchorX) / 0.04f).coerceIn(-1.8f, 1.8f)
                 exportVelY = ((primary.anchorY - prevLayer.anchorY) / 0.04f).coerceIn(-1.8f, 1.8f)
+                var dDeg = primary.rotationDeg - prevLayer.rotationDeg
+                while (dDeg > 180f) dDeg -= 360f
+                while (dDeg < -180f) dDeg += 360f
+                exportAngVel = (Math.toRadians(dDeg.toDouble()).toFloat() / 0.04f).coerceIn(-8f, 8f)
             }
         }
 
@@ -300,6 +317,12 @@ private class MomentumGlShaderProgram(
         GLES30.glUniform2f(locWorldShift, 0f, 0f)
         GLES30.glUniform2f(locHandVel, exportVelX, exportVelY)
         GLES30.glUniform1f(locIgnition, 1.0f)
+        GLES30.glUniform2f(locHandA, 0.35f, 0.50f)
+        GLES30.glUniform2f(locHandB, 0.65f, 0.50f)
+        GLES30.glUniform1i(locHasTwoHands, 0)
+        GLES30.glUniform1f(locHandAngle, 0f)
+        GLES30.glUniform1f(locHandAngVel, exportAngVel)
+        GLES30.glUniform1i(locHasHandLock, 0)
         GLES30.glUniform1i(locLayerCount, activeLayers.size)
 
         for (i in activeLayers.indices) {

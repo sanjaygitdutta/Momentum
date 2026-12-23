@@ -10,7 +10,7 @@ data class VfxRenderParams(
     val hudMode: CameraHudMode = CameraHudMode.NONE,
     val groundScorchEnabled: Boolean = true,
     val cloneDuelMode: Boolean = false,
-    val cameraBrightness: Float = 0.42f,
+    val cameraBrightness: Float = 0.50f,
     val splitPosition: Float = 1.0f, // 1.0 = full VFX, 0.5 = 50/50 Before/After split
     val hasExternalVideo: Boolean = false,
     val mirrorHorizontal: Boolean = false,

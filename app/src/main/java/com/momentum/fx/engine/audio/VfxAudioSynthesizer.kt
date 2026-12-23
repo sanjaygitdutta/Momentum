@@ -217,18 +217,47 @@ class VfxAudioSynthesizer {
                         val ignition = sin(2.0 * PI * (75.0 + 45.0 * exp(-t * 3.0)) * t).toFloat() * exp(-t * 2.5f) * 0.55f
                         (roar + crackle + ignition) * 0.72f
                     }
-                    VfxEffectType.LIGHTNING_BALL, VfxEffectType.ENERGY_BLAST -> {
+                    VfxEffectType.LIGHTNING_BALL -> {
+                        // Cinema High-Voltage Tesla & Thunder God Foley (zero harsh static buzz!)
+                        // 1) Deep sub-bass thunderclap boom + rolling distant rumble
+                        val thunderBoom = sin(2.0 * PI * (34.0 + 42.0 * exp(-t * 3.1)) * t).toFloat() * exp(-t * 1.8f) * 0.82f
+                        val distantRumble = lpSub * (1.4f + 0.6f * sin(2.0 * PI * 2.1 * t).toFloat())
+                        // 2) Authentic 120Hz + 240Hz + 360Hz warm high-voltage transformer arc hum
+                        val humMod = 0.70f + 0.30f * sin(2.0 * PI * 9.5 * t).toFloat()
+                        val arcHum = (
+                            sin(2.0 * PI * 120.0 * t).toFloat() * 0.34f +
+                            sin(2.0 * PI * 240.0 * t).toFloat() * 0.22f +
+                            sin(2.0 * PI * 360.0 * t).toFloat() * 0.10f
+                        ) * humMod
+                        // 3) Crisp erratic dielectric arc snaps & ozone crackles
+                        if (rng.nextFloat() > 0.9962f) {
+                            crackleDecay = 0.65f + rng.nextFloat() * 0.35f
+                            crackleSign = if (rng.nextBoolean()) 1f else -1f
+                        }
+                        val arcSnap = crackleDecay * crackleSign * (0.45f + 0.55f * lp)
+                        crackleDecay *= 0.91f
+                        (thunderBoom + distantRumble * 0.65f + arcHum + arcSnap * 0.72f) * 0.78f
+                    }
+                    VfxEffectType.ENERGY_BLAST -> {
                         val boom = sin(2.0 * PI * (58.0 * exp(-t * 2.2) + 32.0) * t).toFloat() * exp(-t * 1.4f) * 0.85f
                         val zapGate = if (sin(2.0 * PI * 14.0 * t) > 0.25) 1f else 0.25f
-                        val electric = (white * 0.55f + sin(2.0 * PI * 420.0 * t).toFloat() * 0.25f) * zapGate
-                        (boom + electric * 0.65f) * 0.8f
+                        val electric = (white * 0.45f + sin(2.0 * PI * 420.0 * t).toFloat() * 0.25f) * zapGate
+                        (boom + electric * 0.60f) * 0.78f
                     }
                     VfxEffectType.LASER_SWORD -> {
-                        val swingMod = 1.0 + 0.14 * sin(2.0 * PI * 2.3 * t)
-                        val hum1 = sin(2.0 * PI * 94.0 * swingMod * t).toFloat()
-                        val hum2 = sin(2.0 * PI * 141.5 * swingMod * t).toFloat() * 0.55f
-                        val harmonic = sin(2.0 * PI * 282.0 * swingMod * t).toFloat() * 0.22f
-                        (hum1 + hum2 + harmonic + lp * 0.18f) * 0.45f
+                        // Cinema Plasma Saber Foley: Iconic Snap-Hiss Ignition + Warm Dual Magnetic Hum + Doppler Swing!
+                        val snapEnv = exp(-t * 14.0f)
+                        val hissEnv = exp(-t * 4.8f)
+                        val snapHiss = (
+                            sin(2.0 * PI * (380.0 + 720.0 * exp(-t * 9.0)) * t).toFloat() * snapEnv * 0.55f +
+                            lp * hissEnv * 1.45f
+                        )
+                        val doppler = 1.0 + 0.15 * sin(2.0 * PI * 1.85 * t) + 0.04 * sin(2.0 * PI * 4.3 * t)
+                        val hum1 = sin(2.0 * PI * 86.0 * doppler * t).toFloat() * 0.62f
+                        val hum2 = sin(2.0 * PI * 129.4 * doppler * t).toFloat() * 0.42f
+                        val hum3 = sin(2.0 * PI * 172.0 * doppler * t).toFloat() * 0.18f
+                        val pulseBeat = 0.84f + 0.16f * sin(2.0 * PI * 5.2 * t).toFloat()
+                        ((hum1 + hum2 + hum3) * pulseBeat + snapHiss + lp2 * 0.25f) * 0.55f
                     }
                     VfxEffectType.MAGIC_CIRCLE, VfxEffectType.HOLD_PLANET, VfxEffectType.MAGICAL_SNOW -> {
                         val shimmer = sin(2.0 * PI * 528.0 * t).toFloat() * 0.30f +

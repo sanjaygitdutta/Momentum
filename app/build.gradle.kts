@@ -12,8 +12,8 @@ android {
         applicationId = "com.momentum.fx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.0.8"
+        versionCode = 12
+        versionName = "1.0.11"
 
         ndk {
             // Real Android devices (ARM64 + ARMv7); omits ~56 MB of desktop emulator x86/x86_64 native libs

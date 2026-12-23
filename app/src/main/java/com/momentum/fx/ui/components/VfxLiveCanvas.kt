@@ -271,16 +271,17 @@ fun LiveVfxViewport(
         }
     }
 
-    // Hardware CameraX Auto-Exposure lift so user's face & room stay bright & crystal-clear indoors!
+    // Smooth bidirectional CameraX Auto-Exposure control: 0.0 (-1.0 EV) -> 0.35 (0 EV) -> 0.50 (+0.45 EV) -> 1.0 (+1.8 EV)
     LaunchedEffect(boundCameraRef, renderParams.cameraBrightness) {
         val cam = boundCameraRef ?: return@LaunchedEffect
         runCatching {
             val expState = cam.cameraInfo.exposureState
             if (expState.isExposureCompensationSupported) {
-                val targetEv = when {
-                    renderParams.cameraBrightness <= 0.05f -> 0f
-                    renderParams.cameraBrightness <= 0.55f -> 0.85f
-                    else -> 1.65f
+                val b = renderParams.cameraBrightness.coerceIn(0f, 1f)
+                val targetEv = if (b < 0.35f) {
+                    -((0.35f - b) / 0.35f) * 1.0f
+                } else {
+                    ((b - 0.35f) / 0.65f) * 1.8f
                 }
                 val step = expState.exposureCompensationStep.toFloat().coerceAtLeast(0.1f)
                 val range = expState.exposureCompensationRange
@@ -376,7 +377,15 @@ fun LiveVfxViewport(
                                     renderer.updateHandPhysics(
                                         velocityX = result.velocityX,
                                         velocityY = result.velocityY,
-                                        ignitionLevel = result.ignitionLevel
+                                        ignitionLevel = result.ignitionLevel,
+                                        handAX = result.handAX,
+                                        handAY = result.handAY,
+                                        handBX = result.handBX,
+                                        handBY = result.handBY,
+                                        hasTwoHands = result.hasTwoHands,
+                                        handAngleRad = result.handAngleRad,
+                                        handAngularVel = result.handAngularVel,
+                                        hasHandLock = result.hasHandLock
                                     )
                                     onVisionTrackedState.value(result)
                                 }

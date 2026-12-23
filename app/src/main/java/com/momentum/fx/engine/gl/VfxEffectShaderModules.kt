@@ -352,58 +352,721 @@ vec3 fxPalmFireball(vec2 p, float t, vec3 col) {
 }
         """.trimIndent(),
         1 to """
-// 1: Thunder Surge Lightning Ball
-vec3 fxLightningBall(vec2 p, float t, vec3 col) {
-    float d = length(p);
-    float pulse = 0.85 + 0.2 * sin(t * 28.0);
-    float orb = exp(-d * 13.0) * 1.45 * pulse;
-    float outerPlasma = exp(-d * 5.2) * 0.65;
+// 1: Hollywood High-Voltage Lightning & Tesla Engine v2 — Stepped-Leader Fractal Lichtenberg Arcs,
+//    Real Two-Hand Palm-to-Palm Tesla Bridge, Full-Body Electric Surge & Background Sky Thunderbolts!
+struct LightningSample {
+    vec3 rgb;
+    float bloomMask;
+    float strobe;
+};
 
-    float bolts = 0.0;
-    float stepT = floor(t * 16.0);
-    for (int i = 0; i < 6; i++) {
+// Sharp piecewise-angular dielectric zigzag displacement (creates crisp real-world lightning kinks, never smooth sine noodles!)
+float lightningKink(float u, float seed, float stepT) {
+    float k1 = (noise2D(vec2(u * 4.8 + seed * 3.1, stepT * 2.7 + seed * 7.3)) - 0.5) * 2.0;
+    float k2 = (abs(fract(u * 9.5 + hash12(vec2(seed, stepT)) * 5.0) * 2.0 - 1.0) - 0.5) * 0.95;
+    float k3 = (noise2D(vec2(u * 28.0 + seed * 11.7, stepT * 6.3 + seed * 2.9)) - 0.5) * 0.45;
+    return k1 * 0.58 + k2 * 0.28 + k3 * 0.14;
+}
+
+// Evaluates a physically layered dielectric arc from A -> B with a forked secondary Lichtenberg sub-branch!
+// Returns vec3(core30000K, ionizedSheath, wideCorona)
+vec3 evalForkedArc(
+    vec2 p,
+    vec2 a,
+    vec2 b,
+    float seed,
+    float stepT,
+    float jitterAmp,
+    float thicknessMul,
+    float allowFork
+) {
+    vec2 ab = b - a;
+    float len = length(ab);
+    if (len < 0.002) return vec3(0.0);
+    vec2 dir = ab / len;
+    vec2 perp = vec2(-dir.y, dir.x);
+
+    vec2 ap = p - a;
+    float along = dot(ap, dir) / len;
+    if (along < -0.06 || along > 1.06) return vec3(0.0);
+
+    float env = sin(clamp(along, 0.0, 1.0) * PI);
+    float offset = lightningKink(along, seed, stepT) * jitterAmp * env * len;
+    float dMain = abs(dot(ap, perp) - offset);
+    // Clamp softly outside segment ends
+    float endCap = smoothstep(-0.05, 0.02, along) * smoothstep(1.05, 0.98, along);
+    float w = max(thicknessMul, 0.35);
+
+    float core = exp(-dMain * (175.0 / w)) * endCap;
+    float sheath = exp(-dMain * (36.0 / w)) * endCap;
+    float corona = exp(-dMain * (11.0 / w)) * endCap;
+
+    // Forked Lichtenberg secondary sub-branch splitting off at mid-span kink!
+    if (allowFork > 0.5) {
+        float forkU = 0.26 + hash12(vec2(seed * 5.3, stepT * 1.9)) * 0.42;
+        float forkSide = (hash12(vec2(seed * 9.1, stepT * 3.7)) > 0.5) ? 1.0 : -1.0;
+        float forkOff = lightningKink(forkU, seed, stepT) * jitterAmp * sin(forkU * PI) * len;
+        vec2 forkStart = a + dir * (forkU * len) + perp * forkOff;
+        float forkAngle = forkSide * (0.52 + hash12(vec2(seed * 2.7, stepT)) * 0.36);
+        vec2 forkDir = rotate2D(dir, forkAngle);
+        vec2 forkPerp = vec2(-forkDir.y, forkDir.x);
+        float forkLen = len * (0.34 + hash12(vec2(seed * 13.1, stepT * 2.3)) * 0.26);
+
+        vec2 fp = p - forkStart;
+        float fAlong = dot(fp, forkDir) / max(forkLen, 0.01);
+        if (fAlong > -0.04 && fAlong < 1.04) {
+            float fTaper = smoothstep(1.04, 0.05, fAlong) * smoothstep(-0.04, 0.06, fAlong);
+            float fJitter = lightningKink(fAlong * 1.2, seed + 17.3, stepT) * jitterAmp * 0.85 * sin(clamp(fAlong, 0.0, 1.0) * PI) * forkLen;
+            float dFork = abs(dot(fp, forkPerp) - fJitter);
+            core += exp(-dFork * (225.0 / w)) * fTaper * 0.78;
+            sheath += exp(-dFork * (48.0 / w)) * fTaper * 0.68;
+            corona += exp(-dFork * (16.0 / w)) * fTaper * 0.42;
+        }
+    }
+    return vec3(core, sheath, corona);
+}
+
+// 1A: Seething Magnetic Plasma Orb + Asymmetric Forked Lichtenberg Arcs + 16 Corona Sparks (1-Hand or Free Object)
+LightningSample fxLightningOrbPhysical(
+    vec2 p,
+    float t,
+    vec3 col,
+    vec3 col2,
+    vec2 handVel,
+    float ignition,
+    int isObjectMode
+) {
+    LightningSample res;
+    res.rgb = vec3(0.0);
+    res.bloomMask = 0.0;
+
+    // Realistic erratic high-voltage discharge strobe (NOT a smooth sine wave!)
+    float stepFast = floor(t * 15.0);
+    float subFrac = fract(t * 15.0);
+    float strokeRand = hash12(vec2(stepFast * 1.7, 9.3));
+    // Sharp return-stroke flash spike + rapid ionized decay
+    float returnStroke = 0.76 + 0.38 * pow(strokeRand, 2.4) * exp(-subFrac * 3.8)
+        + 0.14 * sin(t * 53.0);
+    res.strobe = clamp(returnStroke, 0.65, 1.38);
+
+    float d = length(p);
+    if (d > 0.64) return res;
+
+    float ign = clamp(ignition, 0.45, 1.35);
+    vec2 velTilt = clamp(handVel, vec2(-1.5), vec2(1.5)) * 0.035;
+    vec2 q = p + velTilt * smoothstep(0.06, 0.36, d);
+
+    // === 1. SEETHING MAGNETIC PLASMA CORE (turbulent swirling filaments, ZERO flat white sticker!) ===
+    float coreEnergy = 0.0;
+    float sheathEnergy = 0.0;
+    float coronaEnergy = 0.0;
+    if (d < 0.24) {
+        float ang = atan(q.y, q.x);
+        float orbR = 0.095 * (0.88 + 0.18 * ign);
+        // Counter-rotating magnetic plasma ribbons inside the sphere
+        float swirlA = fbm(vec2(ang * 2.6 + t * 5.2, d * 18.0 - t * 6.5));
+        float swirlB = fbm(vec2(ang * 4.2 - t * 6.8, d * 28.0 + t * 4.0));
+        float filament = pow(clamp(1.0 - abs(swirlA * 2.0 - 1.0), 0.0, 1.0), 2.4);
+        float filament2 = pow(clamp(1.0 - abs(swirlB * 2.0 - 1.0), 0.0, 1.0), 2.8);
+
+        // Pinched plasma shell ring + chaotic internal ribs
+        float shellRing = exp(-abs(d - orbR * (0.85 + 0.22 * swirlA)) * 52.0);
+        float innerPinch = exp(-d * 24.0) * (0.35 + 0.95 * filament + 0.55 * filament2);
+        coreEnergy += (innerPinch * 1.15 + shellRing * filament * 0.95) * res.strobe;
+        sheathEnergy += (exp(-d * 14.5) * (0.45 + 0.65 * swirlA) + shellRing * 0.85) * res.strobe;
+        coronaEnergy += exp(-d * 5.8) * 0.52 * res.strobe;
+    }
+
+    // === 2. 5 ASYMMETRIC RANDOM-ANGLE FORKED LICHTENBERG ARCS + PREVIOUS-STRIKE IONIZED AFTERGLOW ===
+    float prevStep = stepFast - 1.0;
+    for (int i = 0; i < 5; i++) {
         float fi = float(i);
-        float angle = fi * (TAU / 6.0) + sin(stepT * 1.7 + fi * 3.1) * 0.65;
-        vec2 rp = rotate2D(p, angle);
-        if (rp.x > -0.02 && rp.x < 0.36) {
-            float jag = (noise2D(vec2(rp.x * 26.0, stepT * 3.7 + fi * 9.0)) - 0.5) * 0.10;
-            float jag2 = (noise2D(vec2(rp.x * 58.0, stepT * 7.1 + fi * 4.0)) - 0.5) * 0.035;
-            float distLine = abs(rp.y - (jag + jag2) * smoothstep(0.0, 0.12, rp.x));
-            float taper = smoothstep(0.36, 0.05, rp.x);
-            bolts += exp(-distLine * 82.0) * taper * 1.1;
-            bolts += exp(-distLine * 22.0) * taper * 0.25;
+        // Irregular organic dielectric angles (never a symmetrical bicycle wheel!)
+        float randA = hash12(vec2(fi * 7.1 + stepFast * 1.3, 4.2)) * TAU;
+        float reach = (0.24 + hash12(vec2(fi * 3.7, stepFast * 2.1)) * 0.24) * (0.82 + 0.28 * ign);
+        vec2 dir = vec2(cos(randA), sin(randA));
+        vec2 startP = dir * 0.025;
+        vec2 endP = dir * reach - velTilt * 1.8;
+
+        float arcPulse = 0.55 + 0.70 * hash12(vec2(fi * 11.3, stepFast * 3.9));
+        vec3 arcNow = evalForkedArc(q, startP, endP, fi * 13.7 + 1.0, stepFast, 0.28, 0.92, 1.0);
+        coreEnergy += arcNow.x * arcPulse * res.strobe;
+        sheathEnergy += arcNow.y * arcPulse * res.strobe;
+        coronaEnergy += arcNow.z * arcPulse * 0.72;
+
+        // Faint fading ionized air afterglow from the strike 1 frame earlier!
+        float prevA = hash12(vec2(fi * 7.1 + prevStep * 1.3, 4.2)) * TAU;
+        float prevReach = (0.24 + hash12(vec2(fi * 3.7, prevStep * 2.1)) * 0.24) * (0.82 + 0.28 * ign);
+        vec2 prevDir = vec2(cos(prevA), sin(prevA));
+        vec3 arcPrev = evalForkedArc(q, prevDir * 0.025, prevDir * prevReach, fi * 13.7 + 1.0, prevStep, 0.28, 1.15, 0.0);
+        float ghostFade = (1.0 - subFrac) * 0.34;
+        sheathEnergy += arcPrev.y * ghostFade;
+        coronaEnergy += arcPrev.z * ghostFade * 0.6;
+    }
+
+    // Object / Surface Mode: add 2 grounded discharge arcs snapping down into surface + ionized contact ring!
+    if (isObjectMode == 1) {
+        vec2 gLeft = vec2(-0.14, 0.16);
+        vec2 gRight = vec2(0.14, 0.16);
+        vec3 gArc1 = evalForkedArc(q, vec2(0.0, 0.02), gLeft, 41.0, stepFast, 0.24, 0.85, 0.0);
+        vec3 gArc2 = evalForkedArc(q, vec2(0.0, 0.02), gRight, 53.0, stepFast, 0.24, 0.85, 0.0);
+        coreEnergy += (gArc1.x + gArc2.x) * res.strobe;
+        sheathEnergy += (gArc1.y + gArc2.y) * res.strobe;
+        coronaEnergy += (gArc1.z + gArc2.z) * 0.7;
+
+        vec2 ringP = vec2(q.x * 0.9, (q.y - 0.16) * 2.8);
+        float ringD = abs(length(ringP) - 0.13);
+        sheathEnergy += exp(-ringD * 34.0) * 0.72 * res.strobe;
+    }
+
+    // === 3. 16 SIZZLING HIGH-VOLTAGE CORONA MICRO-SPARKS ===
+    float sparkCore = 0.0;
+    float sparkHalo = 0.0;
+    for (int i = 0; i < 16; i++) {
+        float fi = float(i);
+        float seed = hash12(vec2(fi * 19.3, 5.7));
+        float life = fract(t * (0.95 + seed * 1.25) + hash12(vec2(fi * 4.1, 13.9)));
+        float sAng = hash12(vec2(fi * 8.3, floor(t * (0.95 + seed * 1.25) + hash12(vec2(fi * 4.1, 13.9))))) * TAU;
+        float distOut = 0.07 + life * (0.28 + seed * 0.22);
+        vec2 sp = vec2(cos(sAng), sin(sAng)) * distOut + vec2(0.0, life * life * 0.08);
+        vec2 dp = q - sp;
+        if (abs(dp.x) > 0.035 || abs(dp.y) > 0.035) continue;
+        float sd = length(dp);
+        float fade = smoothstep(0.0, 0.08, life) * smoothstep(1.0, 0.25, life);
+        float pop = exp(-sd * 165.0) * fade;
+        sparkCore += pop * 1.5;
+        sparkHalo += exp(-sd * 42.0) * fade * 0.45;
+    }
+
+    // Subtle crisp cinema anamorphic horizontal lens glint on peak electrical flashes
+    float anamGlint = exp(-abs(q.y) * 165.0) * exp(-abs(q.x) * 7.5) * 0.34 * max(res.strobe - 0.75, 0.0) * ign;
+
+    vec3 plasmaWhite = vec3(0.95, 0.98, 1.0);
+    vec3 sheathCol = mix(col, vec3(0.92, 0.97, 1.0), 0.14);
+    vec3 haloCol = mix(col, col2, 0.42);
+
+    res.rgb = plasmaWhite * (coreEnergy * 1.18 + sparkCore)
+        + sheathCol * (sheathEnergy * 0.92 + sparkHalo + anamGlint)
+        + haloCol * (coronaEnergy * 0.46);
+    res.bloomMask = clamp(coreEnergy * 0.62 + sheathEnergy * 0.26 + sparkCore * 0.45, 0.0, 1.0);
+    return res;
+}
+
+// 1B: REAL TWO-HAND TESLA LIGHTNING BRIDGE (stretches 3 braided fractal arcs directly between Left Palm & Right Palm!)
+LightningSample fxTwoHandLightningBridge(
+    vec2 screenUv,
+    float aspect,
+    vec2 handA,
+    vec2 handB,
+    float scale,
+    float t,
+    vec3 col,
+    vec3 col2,
+    float ignition
+) {
+    LightningSample res;
+    res.rgb = vec3(0.0);
+    res.bloomMask = 0.0;
+
+    float stepFast = floor(t * 16.0);
+    float subFrac = fract(t * 16.0);
+    float strokeRand = hash12(vec2(stepFast * 2.1, 6.7));
+    res.strobe = clamp(0.80 + 0.42 * pow(strokeRand, 2.2) * exp(-subFrac * 3.5) + 0.14 * sin(t * 58.0), 0.70, 1.42);
+
+    vec2 p = vec2(screenUv.x * aspect, screenUv.y);
+    vec2 a = vec2(handA.x * aspect, handA.y);
+    vec2 b = vec2(handB.x * aspect, handB.y);
+    float span = length(b - a);
+    vec2 mid = (a + b) * 0.5;
+    if (length(p - mid) > max(span * 0.72 + 0.22, 0.35)) return res;
+
+    float coreE = 0.0;
+    float sheathE = 0.0;
+    float coronaE = 0.0;
+
+    // 3 Braided Chaotic Dielectric Arcs leaping continuously between Palm A and Palm B!
+    float tension = clamp(0.85 + span * 1.15, 0.85, 1.55) * clamp(ignition, 0.6, 1.35);
+    for (int i = 0; i < 3; i++) {
+        float fi = float(i);
+        float jit = (0.16 + fi * 0.075) * clamp(scale, 0.7, 1.5);
+        float wMul = (i == 0) ? 1.12 : 0.74;
+        vec3 arc = evalForkedArc(p, a, b, 23.1 + fi * 17.9, stepFast, jit, wMul, (i < 2) ? 1.0 : 0.0);
+        float weightArc = (i == 0) ? 1.15 : 0.78;
+        coreE += arc.x * weightArc * res.strobe;
+        sheathE += arc.y * weightArc * res.strobe;
+        coronaE += arc.z * weightArc * 0.65;
+    }
+
+    // Previous-strike ionized afterglow between palms
+    vec3 ghostArc = evalForkedArc(p, a, b, 23.1, stepFast - 1.0, 0.18, 1.25, 0.0);
+    float gFade = (1.0 - subFrac) * 0.35;
+    sheathE += ghostArc.y * gFade;
+    coronaE += ghostArc.z * gFade * 0.6;
+
+    // Seething ionized discharge nodes hugging BOTH palms!
+    float dA = length(p - a);
+    float dB = length(p - b);
+    float nodeA = exp(-dA * 24.0) * 1.05 + exp(-dA * 9.5) * 0.38;
+    float nodeB = exp(-dB * 24.0) * 1.05 + exp(-dB * 9.5) * 0.38;
+    coreE += (exp(-dA * 38.0) + exp(-dB * 38.0)) * 0.95 * res.strobe;
+    sheathE += (nodeA + nodeB) * res.strobe;
+    coronaE += (exp(-dA * 6.5) + exp(-dB * 6.5)) * 0.40;
+
+    // 10 Sizzling sparks popping off the mid-bridge tension zone!
+    float sparks = 0.0;
+    for (int i = 0; i < 10; i++) {
+        float fi = float(i);
+        float seed = hash12(vec2(fi * 14.3, 3.1));
+        float life = fract(t * (1.1 + seed * 1.2) + hash12(vec2(fi * 7.7, 11.3)));
+        vec2 origin = mix(a, b, hash12(vec2(fi * 5.9, stepFast)));
+        float sAng = hash12(vec2(fi * 9.3, 2.1)) * TAU;
+        vec2 sp = origin + vec2(cos(sAng), sin(sAng)) * (life * 0.18);
+        float sd = length(p - sp);
+        if (sd < 0.03) {
+            sparks += exp(-sd * 160.0) * smoothstep(1.0, 0.2, life) * 1.5;
         }
     }
 
-    vec3 coreWhite = vec3(0.94, 0.98, 1.0);
-    return coreWhite * (orb + bolts * 0.85) + col * (outerPlasma + bolts * 1.1);
+    vec3 plasmaWhite = vec3(0.96, 0.99, 1.0);
+    vec3 sheathCol = mix(col, vec3(0.92, 0.97, 1.0), 0.12);
+    vec3 haloCol = mix(col, col2, 0.45);
+    res.rgb = (plasmaWhite * (coreE * 1.15 + sparks) + sheathCol * sheathE * 0.95 + haloCol * coronaE * 0.50) * (0.85 + 0.25 * tension);
+    res.bloomMask = clamp(coreE * 0.65 + sheathE * 0.28 + sparks * 0.4, 0.0, 1.0);
+    return res;
+}
+
+// 1C: Full-Body Electric Surge Aura (crisp Thor/Super-Saiyan lightning snapping around shoulders, arms & outline!)
+LightningSample fxFullBodyLightning(
+    vec2 screenUv,
+    float aspect,
+    vec2 anchor,
+    float scale,
+    float t,
+    vec3 col,
+    vec3 col2,
+    float maskHere,
+    float maskEdge,
+    int hasMask
+) {
+    LightningSample res;
+    res.rgb = vec3(0.0);
+    res.bloomMask = 0.0;
+
+    float stepFast = floor(t * 14.0);
+    float subFrac = fract(t * 14.0);
+    float strokeRand = hash12(vec2(stepFast * 1.9, 12.1));
+    res.strobe = clamp(0.76 + 0.42 * pow(strokeRand, 2.2) * exp(-subFrac * 3.8), 0.68, 1.38);
+
+    vec2 p = vec2(screenUv.x * aspect, screenUv.y);
+    float coreE = 0.0;
+    float sheathE = 0.0;
+    float coronaE = 0.0;
+
+    // 1) Razor ionized plasma outline crackling directly on the person's AI silhouette (keeping face 100% clear!)
+    if (hasMask == 1) {
+        float crackleNoise = fbm(p * 14.0 + vec2(stepFast * 3.1, -t * 7.5));
+        float ridge = pow(clamp(1.0 - abs(crackleNoise * 2.0 - 1.0), 0.0, 1.0), 3.0);
+        float edgeCrack = smoothstep(0.10, 0.55, maskEdge) * (0.35 + 1.35 * ridge);
+        coreE += edgeCrack * ridge * 0.95 * res.strobe;
+        sheathE += edgeCrack * 0.85 * res.strobe;
+        coronaE += smoothstep(0.06, 0.50, maskEdge) * 0.48;
+    }
+
+    // 2) 6 Jagged Forked Lichtenberg Arcs snapping vertically & diagonally around the body silhouette!
+    vec2 centerP = vec2(anchor.x * aspect, anchor.y);
+    float innerFaceSafe = (hasMask == 1)
+        ? smoothstep(0.72, 0.96, maskHere) * (1.0 - smoothstep(0.08, 0.36, maskEdge))
+        : 0.0;
+    for (int i = 0; i < 6; i++) {
+        float fi = float(i);
+        float rx1 = (hash12(vec2(fi * 6.3, stepFast * 1.7)) - 0.5) * 0.48 * max(scale, 0.6);
+        float ry1 = (hash12(vec2(fi * 9.7, stepFast * 2.3)) - 0.5) * 0.72;
+        float ang = hash12(vec2(fi * 3.1, stepFast * 4.1)) * TAU;
+        float arcLen = (0.16 + hash12(vec2(fi * 11.1, stepFast)) * 0.24) * max(scale, 0.6);
+        vec2 a = centerP + vec2(rx1, ry1);
+        vec2 b = a + vec2(cos(ang), sin(ang)) * arcLen;
+        vec3 arc = evalForkedArc(p, a, b, 71.0 + fi * 9.7, stepFast, 0.26, 0.85, 1.0);
+        // Keep interior face clean while silhouette & outer body arcs blaze sharply!
+        float vis = 1.0 - innerFaceSafe * 0.78;
+        coreE += arc.x * vis * res.strobe;
+        sheathE += arc.y * vis * res.strobe;
+        coronaE += arc.z * vis * 0.6;
+    }
+
+    vec3 plasmaWhite = vec3(0.95, 0.99, 1.0);
+    vec3 sheathCol = mix(col, vec3(0.92, 0.97, 1.0), 0.14);
+    vec3 haloCol = mix(col, col2, 0.45);
+    res.rgb = plasmaWhite * coreE * 1.15 + sheathCol * sheathE * 0.90 + haloCol * coronaE * 0.48;
+    res.bloomMask = clamp(coreE * 0.64 + sheathE * 0.26, 0.0, 1.0);
+    return res;
+}
+
+// 1D: Background Storm Sky-to-Ground Thunderbolts (massive branching bolts strictly BEHIND you!)
+LightningSample fxBackgroundStormLightning(
+    vec2 screenUv,
+    float aspect,
+    float scale,
+    float t,
+    vec3 col,
+    vec3 col2
+) {
+    LightningSample res;
+    res.rgb = vec3(0.0);
+    res.bloomMask = 0.0;
+
+    vec2 p = vec2(screenUv.x * aspect, screenUv.y);
+    float coreE = 0.0;
+    float sheathE = 0.0;
+    float coronaE = 0.0;
+    float peakStrobe = 0.68;
+
+    // 3 Staggered Hollywood Sky-to-Ground Multi-Forked Thunderbolts with Realistic Return-Stroke Double-Flash!
+    for (int i = 0; i < 3; i++) {
+        float fi = float(i);
+        float cycleRate = 0.72 + fi * 0.23;
+        float cycleId = floor(t * cycleRate + fi * 3.7);
+        float phase = fract(t * cycleRate + fi * 3.7);
+
+        // Authentic lightning return-stroke envelope: bright double-flash (0..0.38) + brief pause (0.38..1.0)
+        float flash1 = exp(-abs(phase - 0.06) * 28.0);
+        float flash2 = exp(-abs(phase - 0.19) * 20.0) * 0.85;
+        float sustain = smoothstep(0.45, 0.04, phase) * 0.38;
+        float strikeEnv = clamp(flash1 + flash2 + sustain, 0.0, 1.35);
+        if (strikeEnv < 0.04) continue;
+
+        peakStrobe = max(peakStrobe, 0.75 + strikeEnv * 0.55);
+
+        float topX = (0.14 + hash12(vec2(cycleId * 3.7, fi * 9.1)) * 0.72) * aspect;
+        float botX = topX + (hash12(vec2(cycleId * 7.3, fi * 5.1)) - 0.5) * 0.34 * aspect;
+        float botY = clamp(0.62 + 0.36 * scale, 0.55, 1.02);
+        vec2 a = vec2(topX, -0.02);
+        vec2 b = vec2(botX, botY);
+
+        vec3 bolt = evalForkedArc(p, a, b, 101.0 + fi * 19.3, cycleId, 0.22, 1.15, 1.0);
+        coreE += bolt.x * strikeEnv * 1.25;
+        sheathE += bolt.y * strikeEnv * 1.05;
+        coronaE += bolt.z * strikeEnv * 0.68;
+
+        // Upper storm-cloud sheet-lightning flash illuminating the sky behind the bolt!
+        float cloudGlow = exp(-length(vec2((p.x - topX) * 0.85, (p.y - 0.08) * 1.6)) * 2.8) * strikeEnv * 0.42;
+        coronaE += cloudGlow;
+    }
+
+    vec3 plasmaWhite = vec3(0.96, 0.99, 1.0);
+    vec3 sheathCol = mix(col, vec3(0.92, 0.97, 1.0), 0.12);
+    vec3 haloCol = mix(col, col2, 0.45);
+    res.strobe = clamp(peakStrobe, 0.68, 1.40);
+    res.rgb = plasmaWhite * coreE * 1.15 + sheathCol * sheathE * 0.92 + haloCol * coronaE * 0.52;
+    res.bloomMask = clamp(coreE * 0.65 + sheathE * 0.28, 0.0, 1.0);
+    return res;
+}
+
+// Legacy signature alias kept cleanly for compatibility with any caller
+vec3 fxLightningBall(vec2 p, float t, vec3 col) {
+    return fxLightningOrbPhysical(p, t, col, vec3(0.55, 0.36, 1.0), vec2(0.0), 1.0, 0).rgb;
 }
         """.trimIndent(),
         2 to """
-// 2: Plasma Laser Sword
+// 2: Hollywood Plasma Laser Sword Engine v2 — 3D Cylindrical Brushed-Titanium Hilt, Multi-Layer Gaussian Optical Plasma,
+//    Real Wrist-Swing Motion-Blur Fan-Arc, True Darksaber Obsidian Mode, Dual-Wield Twin Sabers & Line-Light Face Bounce!
+struct SaberSample {
+    vec3 hiltRgb;
+    float hiltAlpha;
+    float darkCoreAlpha;
+    vec3 bladeRgb;
+    float bloomMask;
+    vec2 lightDeltaP;
+    float humPulse;
+};
+
+// Evaluates a single cinema-grade Plasma Saber (opaque 3D metallic hilt + tapered plasma blade + real swing fan-arc + sparks)
+SaberSample evalHollywoodSaber(
+    vec2 p,
+    float t,
+    vec3 col,
+    vec3 col2,
+    float swingRad,
+    float extendFrac,
+    int isPlungedObject
+) {
+    SaberSample res;
+    res.hiltRgb = vec3(0.0);
+    res.hiltAlpha = 0.0;
+    res.darkCoreAlpha = 0.0;
+    res.bladeRgb = vec3(0.0);
+    res.bloomMask = 0.0;
+    res.lightDeltaP = p;
+
+    float hum = 0.94 + 0.04 * sin(t * 46.0 + p.y * 28.0) + 0.03 * cos(t * 79.0);
+    res.humPulse = hum;
+
+    // Early bounding box skip for 60fps Moto E32 fillrate!
+    if (abs(p.x) > 0.56 || p.y < -0.68 || p.y > 0.42) {
+        return res;
+    }
+
+    // Detect Darksaber Obsidian preset automatically via low color saturation (#90A4AE silver-slate)
+    float maxC = max(col.r, max(col.g, col.b));
+    float minC = min(col.r, min(col.g, col.b));
+    float isDarksaber = smoothstep(0.20, 0.10, maxC - minC);
+
+    vec2 emitter = vec2(0.0, 0.045);
+    float bladeLen = 0.56 * clamp(extendFrac, 0.08, 1.0);
+    vec2 tip = emitter + vec2(0.0, -bladeLen);
+
+    // Closest point along the 3-foot plasma blade for TRUE LINE-LIGHT face/cheek/shirt reflection!
+    vec2 eToP = p - emitter;
+    vec2 bDir = vec2(0.0, -1.0);
+    float alongPx = clamp(dot(eToP, bDir), 0.0, bladeLen);
+    vec2 closestBlade = emitter + bDir * alongPx;
+    res.lightDeltaP = p - closestBlade;
+    float bladeDist = length(res.lightDeltaP);
+    float alongNorm = alongPx / max(bladeLen, 0.01);
+
+    // === 1. OPAQUE 3D CYLINDRICAL BRUSHED-TITANIUM HILT (NEVER GHOST-TRANSPARENT!) ===
+    float hiltTop = 0.052;
+    float hiltBot = 0.255;
+    if (p.y >= hiltTop - 0.018 && p.y <= hiltBot + 0.018 && abs(p.x) < 0.042) {
+        // Beveled wider emitter shroud near top, ribbed grip mid-lower, machined pommel cap at bottom
+        float isShroud = smoothstep(0.095, 0.075, p.y);
+        float isPommel = smoothstep(0.225, 0.240, p.y);
+        float halfW = mix(0.020, 0.025, max(isShroud, isPommel * 0.75));
+        float dx = abs(p.x);
+        float edgeMaskX = smoothstep(halfW + 0.0025, halfW - 0.0015, dx);
+        float edgeMaskY = smoothstep(hiltTop - 0.004, hiltTop + 0.002, p.y) * smoothstep(hiltBot + 0.004, hiltBot - 0.002, p.y);
+        float hiltMask = edgeMaskX * edgeMaskY;
+
+        if (hiltMask > 0.01) {
+            // True 3D cylindrical surface normal
+            float nx = clamp(p.x / max(halfW, 0.001), -1.0, 1.0);
+            float nz = sqrt(max(1.0 - nx * nx, 0.0));
+            vec3 cylN = normalize(vec3(nx, 0.0, nz));
+
+            // Machined brushed-metal grain + dark rubberized grip grooves on lower half
+            float gripZone = smoothstep(0.115, 0.135, p.y) * smoothstep(0.232, 0.215, p.y);
+            float ribPattern = smoothstep(-0.15, 0.35, sin(p.y * 225.0));
+            float brushed = 0.92 + 0.08 * noise2D(vec2(p.x * 180.0, p.y * 40.0));
+
+            vec3 titaniumBase = vec3(0.42, 0.45, 0.50) * brushed;
+            vec3 darkRubber = vec3(0.075, 0.080, 0.092);
+            vec3 albedo = mix(titaniumBase, mix(darkRubber, titaniumBase * 0.55, ribPattern * 0.45), gripZone);
+
+            // Key studio rim + crisp chrome specular streak along left-front cylinder face
+            vec3 keyLightDir = normalize(vec3(-0.55, -0.25, 0.80));
+            float diff = clamp(dot(cylN, keyLightDir) * 0.65 + 0.35, 0.0, 1.0);
+            vec3 halfVec = normalize(keyLightDir + vec3(0.0, 0.0, 1.0));
+            float spec = pow(max(dot(cylN, halfVec), 0.0), mix(18.0, 6.0, gripZone)) * mix(0.85, 0.18, gripZone);
+
+            // Real interactive blade-to-emitter colored metallic reflection on the top collar!
+            float emitterBounce = exp(-max(p.y - hiltTop, 0.0) * 26.0) * (0.45 + 0.55 * nz) * hum;
+            vec3 bladeReflectCol = mix(col, vec3(1.0), 0.25);
+
+            // Miniature glowing activation switch LED on mid-hilt
+            float ledDist = length(vec2((p.x - 0.006) * 2.2, (p.y - 0.108) * 1.5));
+            float ledGlow = exp(-ledDist * 190.0);
+            vec3 ledCol = mix(col, vec3(1.0, 0.35, 0.25), 0.35);
+
+            res.hiltRgb = clamp(
+                albedo * diff + vec3(0.92, 0.96, 1.0) * spec + bladeReflectCol * emitterBounce * 0.72 + ledCol * ledGlow * 1.4,
+                0.0, 1.0
+            );
+            res.hiltAlpha = hiltMask;
+        }
+    }
+
+    // === 2. MULTI-LAYER GAUSSIAN OPTICAL PLASMA BLADE (TAPERED TIP + CONTAINMENT BOIL + DARKSABER!) ===
+    float plasmaBoil = fbm(vec2(alongNorm * 14.0 - t * 18.0, p.x * 45.0 + t * 8.0));
+    float tipTaper = mix(1.05, 0.64, smoothstep(0.65, 1.0, alongNorm));
+    float bladeHalfW = (0.0150 * tipTaper) * (0.94 + 0.12 * plasmaBoil);
+
+    // Subtle jagged plasma instability along the containment sheath
+    float unstableOffset = (plasmaBoil - 0.5) * 0.0045 * smoothstep(0.0, 0.15, alongNorm);
+    float dBlade = max(bladeDist + unstableOffset, 0.0);
+
+    vec3 bladeLight = vec3(0.0);
+    float coreBloom = 0.0;
+
+    if (isDarksaber > 0.5) {
+        // ICONIC DARKSABER: Pitch-black obsidian core absorbing light + crackling stark white-silver plasma rim!
+        float darkCore = smoothstep(bladeHalfW * 1.12, bladeHalfW * 0.48, dBlade);
+        res.darkCoreAlpha = darkCore * 0.94 * (1.0 - res.hiltAlpha);
+
+        float crackle = pow(clamp(1.0 - abs(plasmaBoil * 2.0 - 1.0), 0.0, 1.0), 1.8);
+        float rimLine = exp(-abs(dBlade - bladeHalfW * 1.08) * 135.0) * (0.85 + 0.65 * crackle) * hum;
+        float outerWhite = exp(-dBlade * 24.0) * (0.55 + 0.35 * crackle) * (1.0 - darkCore * 0.85);
+        float silverHaze = exp(-dBlade * 8.5) * 0.24 * (1.0 - darkCore * 0.85);
+
+        bladeLight = vec3(0.96, 0.99, 1.0) * (rimLine * 1.35 + outerWhite * 0.92) + vec3(0.75, 0.86, 0.96) * silverHaze;
+        coreBloom = clamp(rimLine * 0.72 + outerWhite * 0.35, 0.0, 1.0);
+    } else {
+        // CLASSIC HOLLYWOOD PLASMA SABER: 4-Layer Optical Camera Bloom Profile!
+        float coreWhite = smoothstep(bladeHalfW * 1.22, bladeHalfW * 0.38, dBlade) * hum;
+        float innerSheath = exp(-dBlade * 52.0) * 1.18 * hum;
+        float midScatter = exp(-dBlade * 17.5) * 0.56 * hum;
+        float wideAura = exp(-dBlade * 6.2) * 0.18;
+
+        // Subtle longitudinal plasma flow shimmer inside the hot white rod
+        float flowShimmer = 0.92 + 0.12 * sin(alongNorm * 38.0 - t * 44.0) * (0.5 + 0.5 * plasmaBoil);
+        vec3 hotCoreCol = mix(vec3(1.0), col2, 0.08);
+        vec3 midCol = mix(col, col2, 0.18);
+
+        bladeLight = hotCoreCol * (coreWhite * 1.48 * flowShimmer)
+            + col * (innerSheath * 0.98 + midScatter)
+            + midCol * wideAura;
+        coreBloom = clamp(coreWhite * 0.82 + innerSheath * 0.34, 0.0, 1.0);
+    }
+
+    // Emitter Plasma Flare + Thin Cinema Anamorphic Horizontal Glint right at the hilt collar!
+    vec2 ep = p - emitter;
+    float eDist = length(ep);
+    float emitterFlare = exp(-eDist * 38.0) * 0.85 * hum;
+    float anamGlint = exp(-abs(ep.y) * 175.0) * exp(-abs(ep.x) * 8.5) * 0.38 * hum;
+    bladeLight += vec3(0.98, 0.99, 1.0) * (emitterFlare * 0.55) + col * (emitterFlare * 0.75 + anamGlint);
+
+    // === 3. REAL SWING-DRIVEN ILM MOTION-BLUR FAN-ARC (ONLY APPEARS WHEN ACTUALLY SWINGING!) ===
+    float absSwing = abs(swingRad);
+    if (absSwing > 0.025) {
+        // Polar coordinates anchored at emitter pivot (0 = straight up along blade)
+        float rPivot = length(eToP);
+        if (rPivot > 0.02 && rPivot < bladeLen * 1.04) {
+            float pixAng = atan(eToP.x, -eToP.y); // 0 = blade axis, +right, -left
+            // Trail sweeps behind current blade toward -swingRad
+            float trailAng = -swingRad;
+            float frac = (abs(trailAng) > 0.001) ? (pixAng / trailAng) : -1.0;
+            if (frac > 0.0 && frac < 1.0) {
+                float radialMask = smoothstep(0.02, 0.08, rPivot) * smoothstep(bladeLen * 1.04, bladeLen * 0.88, rPivot);
+                float angularDecay = pow(1.0 - frac, 1.55) * smoothstep(0.0, 0.08, frac);
+                float fanDensity = clamp(absSwing * 2.4, 0.0, 1.0) * radialMask * angularDecay;
+                vec3 fanCol = (isDarksaber > 0.5) ? vec3(0.88, 0.94, 1.0) : mix(col, vec3(1.0), 0.28 * (1.0 - frac));
+                bladeLight += fanCol * fanDensity * 0.88;
+                coreBloom = max(coreBloom, fanDensity * 0.45);
+            }
+        }
+    }
+
+    // === 4. OBJECT / SURFACE PLUNGE MODE: MOLTEN SCORCH GLOW & SPUTTERING SPARKS AT BLADE BASE/TIP ===
+    if (isPlungedObject == 1) {
+        vec2 contactP = p - vec2(0.0, 0.045);
+        float meltCore = exp(-length(vec2(contactP.x * 1.1, contactP.y * 2.6)) * 22.0) * hum;
+        bladeLight += mix(vec3(1.0, 0.55, 0.14), col, 0.35) * meltCore * 1.15;
+        for (int s = 0; s < 8; s++) {
+            float fs = float(s);
+            float seed = hash12(vec2(fs * 11.7, 3.3));
+            float life = fract(t * (1.1 + seed * 1.1) + hash12(vec2(fs * 6.1, 14.3)));
+            float dirX = (hash12(vec2(fs * 3.9, 8.1)) - 0.5) * 0.36;
+            vec2 sp = vec2(dirX * life, 0.045 - life * (0.14 + seed * 0.14) + life * life * 0.16);
+            float sd = length(p - sp);
+            if (sd < 0.025) {
+                float spDot = exp(-sd * 175.0) * smoothstep(1.0, 0.2, life);
+                bladeLight += vec3(1.0, 0.82, 0.45) * spDot * 1.55;
+            }
+        }
+    }
+
+    // Keep blade light cleanly clipped off the opaque metal hilt lower body
+    res.bladeRgb = bladeLight * (1.0 - res.hiltAlpha * 0.88);
+    res.bloomMask = coreBloom * (1.0 - res.hiltAlpha * 0.85);
+    return res;
+}
+
+// 2B: Dual-Wield Twin Sabers (2 Hands Raised!) with Live Sparking Plasma Clash When Blades Cross!
+SaberSample fxDualWieldSabers(
+    vec2 screenUv,
+    float aspect,
+    vec2 handA,
+    vec2 handB,
+    float scale,
+    float t,
+    vec3 col,
+    vec3 col2,
+    float swingRad
+) {
+    vec2 pA = (screenUv - handA);
+    pA.x *= aspect;
+    pA = rotate2D(pA, 0.28) / max(scale * 0.88, 0.35);
+
+    vec2 pB = (screenUv - handB);
+    pB.x *= aspect;
+    pB = rotate2D(pB, -0.28) / max(scale * 0.88, 0.35);
+
+    float ext = smoothstep(0.0, 0.40, t);
+    SaberSample sA = evalHollywoodSaber(pA, t, col, col2, swingRad * 0.7, ext, 0);
+    SaberSample sB = evalHollywoodSaber(pB, t + 0.17, col, col2, -swingRad * 0.7, ext, 0);
+
+    SaberSample outS;
+    outS.hiltAlpha = clamp(sA.hiltAlpha + sB.hiltAlpha, 0.0, 1.0);
+    outS.hiltRgb = (sA.hiltAlpha >= sB.hiltAlpha) ? sA.hiltRgb : sB.hiltRgb;
+    outS.darkCoreAlpha = clamp(sA.darkCoreAlpha + sB.darkCoreAlpha, 0.0, 0.94);
+    outS.bladeRgb = sA.bladeRgb + sB.bladeRgb;
+    outS.bloomMask = clamp(max(sA.bloomMask, sB.bloomMask), 0.0, 1.0);
+    outS.lightDeltaP = (length(sA.lightDeltaP) < length(sB.lightDeltaP)) ? sA.lightDeltaP : sB.lightDeltaP;
+    outS.humPulse = max(sA.humPulse, sB.humPulse);
+
+    // If user brings both hands close together -> explosive cinema Saber Clash Flash & Sparks!
+    float handSpan = length(vec2((handB.x - handA.x) * aspect, handB.y - handA.y));
+    if (handSpan < 0.34) {
+        float clashStr = smoothstep(0.34, 0.12, handSpan);
+        vec2 clashCenter = (handA + handB) * 0.5 + vec2(0.0, -0.18 * scale);
+        vec2 cp = screenUv - clashCenter;
+        cp.x *= aspect;
+        float cd = length(cp);
+        float flash = exp(-cd * 18.0) * (0.85 + 0.35 * sin(t * 62.0)) * clashStr;
+        float flareX = exp(-abs(cp.y) * 140.0) * exp(-abs(cp.x) * 6.5) * clashStr;
+        outS.bladeRgb += vec3(1.0, 0.98, 0.92) * (flash * 1.4 + flareX * 0.85) + mix(col, vec3(1.0, 0.8, 0.3), 0.5) * exp(-cd * 8.0) * clashStr * 0.75;
+        outS.bloomMask = max(outS.bloomMask, clamp(flash, 0.0, 1.0));
+    }
+    return outS;
+}
+
+// 2C: Crossed Duel Sabers (used for Background Only & Full Body Sentinel Framing!)
+SaberSample fxCrossedDuelSabers(
+    vec2 screenUv,
+    float aspect,
+    vec2 anchor,
+    float scale,
+    float t,
+    vec3 col,
+    vec3 col2
+) {
+    vec2 leftHilt = vec2(clamp(anchor.x - 0.24, 0.10, 0.42), clamp(anchor.y + 0.18, 0.48, 0.88));
+    vec2 rightHilt = vec2(clamp(anchor.x + 0.24, 0.58, 0.90), clamp(anchor.y + 0.18, 0.48, 0.88));
+
+    vec2 pL = (screenUv - leftHilt);
+    pL.x *= aspect;
+    pL = rotate2D(pL, -0.52) / max(scale * 1.05, 0.4);
+
+    vec2 pR = (screenUv - rightHilt);
+    pR.x *= aspect;
+    pR = rotate2D(pR, 0.52) / max(scale * 1.05, 0.4);
+
+    float ext = smoothstep(0.0, 0.45, t);
+    SaberSample sL = evalHollywoodSaber(pL, t, col, col2, 0.0, ext, 0);
+    SaberSample sR = evalHollywoodSaber(pR, t + 0.23, col, col2, 0.0, ext, 0);
+
+    // Central plasma clash lock spark where the twin blades cross!
+    vec2 crossPt = vec2(anchor.x, clamp(anchor.y - 0.04, 0.18, 0.72));
+    vec2 cp = screenUv - crossPt;
+    cp.x *= aspect;
+    float cd = length(cp);
+    float clashPulse = 0.75 + 0.30 * sin(t * 54.0);
+    vec3 clashRgb = vec3(1.0, 0.98, 0.92) * exp(-cd * 24.0) * clashPulse * 1.15
+        + mix(col, vec3(1.0, 0.82, 0.35), 0.45) * exp(-cd * 10.0) * 0.55;
+
+    SaberSample outS;
+    outS.hiltAlpha = clamp(sL.hiltAlpha + sR.hiltAlpha, 0.0, 1.0);
+    outS.hiltRgb = (sL.hiltAlpha >= sR.hiltAlpha) ? sL.hiltRgb : sR.hiltRgb;
+    outS.darkCoreAlpha = clamp(sL.darkCoreAlpha + sR.darkCoreAlpha, 0.0, 0.94);
+    outS.bladeRgb = sL.bladeRgb + sR.bladeRgb + clashRgb;
+    outS.bloomMask = clamp(max(max(sL.bloomMask, sR.bloomMask), exp(-cd * 18.0) * 0.85), 0.0, 1.0);
+    outS.lightDeltaP = (length(sL.lightDeltaP) < length(sR.lightDeltaP)) ? sL.lightDeltaP : sR.lightDeltaP;
+    outS.humPulse = max(sL.humPulse, sR.humPulse);
+    return outS;
+}
+
+// Legacy signature alias kept cleanly for compatibility with any caller
 vec3 fxLaserSword(vec2 p, float t, vec3 col) {
-    vec2 hilt = vec2(0.0, 0.12);
-    vec2 tip = vec2(0.0, -0.44);
-    float bladeDist = sdSegment(p, hilt, tip);
-    float hum = 0.93 + 0.07 * sin(t * 44.0 + p.y * 30.0);
-
-    // Motion swing trail behind blade
-    float swingPhase = sin(t * 3.6) * 0.10;
-    vec2 trailTip = vec2(swingPhase, -0.42);
-    float trailDist = sdSegment(p, hilt, trailTip);
-    float trail = exp(-trailDist * 14.0) * 0.38;
-
-    float innerCore = smoothstep(0.018, 0.004, bladeDist) * hum;
-    float midGlow = exp(-bladeDist * 30.0) * 1.25 * hum;
-    float wideAura = exp(-bladeDist * 9.5) * 0.65;
-
-    // Hilt metallic handle
-    float hiltDist = sdSegment(p, vec2(0.0, 0.12), vec2(0.0, 0.24));
-    float hiltMask = smoothstep(0.022, 0.015, hiltDist);
-    vec3 hiltCol = vec3(0.24, 0.27, 0.33) * (0.7 + 0.3 * sin(p.y * 140.0));
-
-    vec3 blade = vec3(1.0) * innerCore * 1.5 + col * (midGlow + wideAura + trail);
-    return blade + hiltCol * hiltMask;
+    SaberSample s = evalHollywoodSaber(p, t, col, vec3(1.0), 0.0, 1.0, 0);
+    return s.bladeRgb + s.hiltRgb * s.hiltAlpha;
 }
         """.trimIndent(),
         3 to """

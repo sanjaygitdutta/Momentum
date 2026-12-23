@@ -67,13 +67,15 @@ jobs:
 
             Download **`${{ steps.apk.outputs.apk_name }}`** below to install directly on any Android 8.0+ phone, foldable, or tablet.
 
-            > **Upgrade tip:** If you installed an earlier GitHub CI test APK (`v1.0.0–v1.0.7`), uninstall the older version first before installing this APK (each GitHub Actions runner signs with a fresh debug key).
+            > **Upgrade tip:** If you installed an earlier GitHub CI test APK (`v1.0.0–v1.0.10`), uninstall the older version first before installing this APK (each GitHub Actions runner signs with a fresh debug key).
 
             ### Highlights
-            - **Crystal-Clear User & Bright Camera Clarity Engine**: Hardware CameraX auto-exposure lift (`+0.85 EV` Clear / `+1.65 EV` Bright+) + real-time photographic shadow-recovery shader (`liftCameraClarity`, baked into exported MP4s too!), 1-tap **☀️ Clear / Bright+ / Raw** toggle on Magic Cam + **Brighten** slider in Studio, lighter non-darkening camera overlays, and zero heavy dark black soot covering your face or room!
-            - **Hollywood Realism v2 Fireball Engine**: Multi-scale filamentary curl-noise plasma, translucent gas wisps, **22 motion-streaked ballistic embers**, optical lens halation, and shadow-aware Finger-Rim + Wide Room/Shirt Bounce Relighting
-            - **5 Smart Cinema Placement Modes (Live Cam + Studio + MP4 Export)**: 1-tap switcher for **✋ Hand**, **🔥 Full Body**, **🌆 Background**, **🌪️ Wrap**, and **🎯 Object** backed by real offline AI Person Segmentation on BOTH live preview AND exported MP4s
-            - **Pro 4-Track Audio, Custom Music & Live Voiceover Studio**: Import any MP3 / M4A / WAV song from your phone (with beat-drop Start At & Volume), **record live voiceover while watching your VFX video**, apply **Voice Changer FX**, preview synced, and mix all 4 tracks on export
+            - **Effect #3 Hollywood Realism Upgrade — Plasma Laser Sword Engine (7 Flagship Sabers)**:
+              - **3D Cylindrical Brushed-Titanium Hilt**: True opaque metallic normal shading, chrome specular streak, ribbed black rubber grip, activation LED & real interactive blade-to-emitter colored reflection
+              - **Real 21-Keypoint Wrist Angle & ILM Motion-Blur Fan-Arcs**: Blade rotates live with your actual wrist grip angle (`uHandAngle`) and sweeps genuine shutter-accurate motion-blur fan-arcs ONLY when you swing (`uHandAngVel` + `uHandVel` — zero fake wobble when held still!)
+              - **True Darksaber Obsidian Mode & Dual-Wield Twin Sabers**: Automatic pitch-black light-absorbing obsidian blade with crackling stark white rim on Darksaber; raise **2 hands** to dual-wield twin sabers with explosive **sparking clash flash** when blades cross!
+              - **True 3-Foot Line-Light Face Bounce + All 5 Placement Modes**: Subtle natural blade-colored light reflects evenly along your cheek/hand, plus **✋ Hand / Dual-Wield**, **🔥 Full Body Sentinel**, **🌆 Background Crossed Duel**, **🌪️ Wrap Sweep**, **🎯 Molten Surface Plunge**, and upgraded **Snap-Hiss + Doppler Hum SFX**
+            - **Effect #2 Hollywood High-Voltage Lightning (Fractal Lichtenberg Arcs + 2-Hand Tesla Bridge) & Effect #1 Fireball v2 + Smooth `−/+` Brightness Control + 4-Track Music & Voiceover Studio**
             - **203 Live 60fps GPU VFX** across **10 Categories** (**44 Free / 159 Pro**, single DEX < 10 MB, R8 Full Mode, v2+v3 signed) — Google Play 2027 compliant
           files: |
             ${{ steps.apk.outputs.apk_name }}

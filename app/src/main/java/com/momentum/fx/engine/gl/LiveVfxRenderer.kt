@@ -28,7 +28,15 @@ private data class PersonMaskFrame(
 private data class HandPhysicsState(
     val velocityX: Float = 0f,
     val velocityY: Float = 0f,
-    val ignitionLevel: Float = 1f
+    val ignitionLevel: Float = 1f,
+    val handAX: Float = 0.35f,
+    val handAY: Float = 0.50f,
+    val handBX: Float = 0.65f,
+    val handBY: Float = 0.50f,
+    val hasTwoHands: Boolean = false,
+    val handAngleRad: Float = 0f,
+    val handAngularVel: Float = 0f,
+    val hasHandLock: Boolean = false
 )
 
 private class GlFboTarget(
@@ -73,6 +81,12 @@ private class CachedSceneProgram(val programId: Int) {
     val locWorldShift = GLES30.glGetUniformLocation(programId, "uWorldShift")
     val locHandVel = GLES30.glGetUniformLocation(programId, "uHandVel")
     val locIgnition = GLES30.glGetUniformLocation(programId, "uIgnition")
+    val locHandA = GLES30.glGetUniformLocation(programId, "uHandA")
+    val locHandB = GLES30.glGetUniformLocation(programId, "uHandB")
+    val locHasTwoHands = GLES30.glGetUniformLocation(programId, "uHasTwoHands")
+    val locHandAngle = GLES30.glGetUniformLocation(programId, "uHandAngle")
+    val locHandAngVel = GLES30.glGetUniformLocation(programId, "uHandAngVel")
+    val locHasHandLock = GLES30.glGetUniformLocation(programId, "uHasHandLock")
 
     val locEffectType = IntArray(VfxShaderSource.MAX_LAYERS) { i ->
         GLES30.glGetUniformLocation(programId, "uEffectType[$i]")
@@ -215,8 +229,26 @@ class LiveVfxRenderer(
         gyroRef.set(state)
     }
 
-    fun updateHandPhysics(velocityX: Float, velocityY: Float, ignitionLevel: Float) {
-        handPhysicsRef.set(HandPhysicsState(velocityX, velocityY, ignitionLevel))
+    fun updateHandPhysics(
+        velocityX: Float,
+        velocityY: Float,
+        ignitionLevel: Float,
+        handAX: Float = 0.35f,
+        handAY: Float = 0.50f,
+        handBX: Float = 0.65f,
+        handBY: Float = 0.50f,
+        hasTwoHands: Boolean = false,
+        handAngleRad: Float = 0f,
+        handAngularVel: Float = 0f,
+        hasHandLock: Boolean = false
+    ) {
+        handPhysicsRef.set(
+            HandPhysicsState(
+                velocityX, velocityY, ignitionLevel,
+                handAX, handAY, handBX, handBY, hasTwoHands,
+                handAngleRad, handAngularVel, hasHandLock
+            )
+        )
     }
 
     fun resetPhysicsState() {
@@ -720,10 +752,17 @@ class LiveVfxRenderer(
         GLES30.glUniform1f(prog.locCameraBrightness, params.cameraBrightness.coerceIn(0f, 1f))
         GLES30.glUniform1i(prog.locHasTrail, if (trailTexId != 0) 1 else 0)
         GLES30.glUniform1f(prog.locSplitPos, params.splitPosition)
+        val hand = handPhysicsRef.get()
         GLES30.glUniform2f(prog.locGravity, gravX, gravY)
         GLES30.glUniform2f(prog.locWorldShift, shiftX, shiftY)
         GLES30.glUniform2f(prog.locHandVel, velX, velY)
         GLES30.glUniform1f(prog.locIgnition, ignition)
+        GLES30.glUniform2f(prog.locHandA, hand.handAX, hand.handAY)
+        GLES30.glUniform2f(prog.locHandB, hand.handBX, hand.handBY)
+        GLES30.glUniform1i(prog.locHasTwoHands, if (hand.hasTwoHands) 1 else 0)
+        GLES30.glUniform1f(prog.locHandAngle, hand.handAngleRad)
+        GLES30.glUniform1f(prog.locHandAngVel, hand.handAngularVel)
+        GLES30.glUniform1i(prog.locHasHandLock, if (hand.hasHandLock) 1 else 0)
         GLES30.glUniform1i(prog.locLayerCount, layers.size)
 
         for (i in layers.indices) {
